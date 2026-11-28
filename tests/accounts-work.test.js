@@ -1837,3 +1837,336 @@ test('opening #contractor/new after a save queues a second agreement', () => {
     }
   });
 });
+
+/**
+ * @param {{ hash: string }} loc
+ */
+function watchHash(loc) {
+  /** @type {string[]} */
+  const seen = [];
+  let current = loc.hash;
+  Object.defineProperty(loc, 'hash', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return current;
+    },
+    set(value) {
+      current = String(value);
+      seen.push(current);
+    },
+  });
+  return seen;
+}
+
+function saveOneAgreement() {
+  store.parties = [{ id: 'party-1', name: 'حسن' }];
+  const view = install();
+  const nav = followHash(view);
+  const seen = watchHash(/** @type {{ hash: string }} */ (g.location));
+  view.views.contractor('');
+  UI.onClick(/** @type {any} */ ({ id: 'act-new-agreement', disabled: false, dataset: {} }));
+  fillAgreement('طابوق');
+  UI.onClick(/** @type {any} */ ({ id: 'act-new-agreement', disabled: false, dataset: {} }));
+  const saved = store.agreements[store.agreements.length - 1];
+  return { nav, seen, saved, html: nav.html() };
+}
+
+function offPeopleAccounts(hash) {
+  return hash === '#people' || hash === '#accounts' || hash === '#account' || hash.startsWith('#account/');
+}
+
+test('a saved agreement opens #contractor/{id} and never #people, #accounts, or #account', () => {
+  reset();
+  withStart('2026-11-01', () => {
+    const savedRun = saveOneAgreement();
+    try {
+      assert.equal(store.agreements.length, 1);
+      assert.equal(savedRun.saved.id.length > 0, true);
+      assert.equal(g.location.hash, '#contractor/' + savedRun.saved.id);
+      assert.equal(savedRun.seen.includes('#contractor/' + savedRun.saved.id), true);
+      assert.equal(savedRun.seen.some(offPeopleAccounts), false, savedRun.seen.join(' '));
+    } finally {
+      savedRun.nav.restore();
+    }
+  });
+});
+
+test('a saved agreement renders the detail card without the create-form save button', () => {
+  reset();
+  withStart('2026-11-01', () => {
+    const savedRun = saveOneAgreement();
+    try {
+      const html = savedRun.html;
+      assert.equal(g.location.hash, '#contractor/' + savedRun.saved.id);
+      assert.equal(html.includes('طابوق'), true);
+      assert.equal(html.includes('id="back-contractor"'), true);
+      assert.equal(html.includes('عقد عمل جديد'), false);
+      assert.equal(html.includes('id="act-new-agreement"'), false);
+    } finally {
+      savedRun.nav.restore();
+    }
+  });
+});
+
+/**
+ * @param {{ scroll?: boolean }} [opts]
+ */
+function loadScrollShell(opts) {
+  reset();
+  store.parties = [{ id: 'party-1', name: 'حسن' }];
+  store.projects = [{ id: 'job', name: 'مشروع المدرسة', status: 'active' }];
+  /** @type {Array<{ target: string, type: string, fn: (ev: any) => void }>} */
+  const listeners = [];
+  /** @type {number[][]} */
+  const scrolls = [];
+  /** @type {Record<string, any>} */
+  const els = {};
+  /** @type {any} */
+  let active = null;
+  let mainHtml = '';
+  const tabs = fakeTabs();
+  /**
+   * @param {string} id
+   */
+  function node(id) {
+    if (!els[id]) {
+      els[id] = {
+        id,
+        value: '',
+        hidden: false,
+        textContent: '',
+        innerHTML: '',
+        dataset: {},
+        classList: { toggle() {} },
+        setAttribute() {},
+        removeAttribute() {},
+        addEventListener() {},
+        append() {},
+        appendChild() {},
+        querySelector() { return null; },
+        focus() { active = els[id]; },
+        setSelectionRange(start, end) {
+          this.selectionStart = start;
+          this.selectionEnd = end;
+        },
+        closest() { return null; },
+      };
+    }
+    return els[id];
+  }
+  const login = node('login');
+  login.hidden = true;
+  const main = node('main');
+  Object.defineProperty(main, 'innerHTML', {
+    configurable: true,
+    get() { return mainHtml; },
+    set(html) { mainHtml = String(html); },
+  });
+  const doc = {
+    /**
+     * @param {string} type
+     * @param {(ev: any) => void} fn
+     */
+    addEventListener(type, fn) { listeners.push({ target: 'document', type, fn }); },
+    /**
+     * @param {string} sel
+     */
+    querySelector(sel) {
+      if (sel === '.tabs') return tabs;
+      if (sel === '#outbox' || sel === '#print-root' || sel === '#bell-panel' || sel === '#sync-msg') return null;
+      if (sel === '#people-sync' || sel === '#people-error') return null;
+      if (String(sel).startsWith('#')) return node(String(sel).slice(1));
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === '.tabs a') return tabs.children;
+      return [];
+    },
+    createElement() {
+      const made = node('el-' + Object.keys(els).length);
+      made.remove = () => {
+        const at = tabs.children.indexOf(made);
+        if (at >= 0) tabs.children.splice(at, 1);
+      };
+      return made;
+    },
+    createElementNS() {
+      return { setAttribute() {}, append() {} };
+    },
+    get activeElement() { return active; },
+    set activeElement(value) { active = value; },
+  };
+  const sandbox = {
+    console,
+    Ledger,
+    Accounts,
+    DomSafe,
+    Sync,
+    SyncStatus,
+    K: g.K,
+    get: (key, fallback) => g.get(key, fallback),
+    set: (key, value) => g.set(key, value),
+    me: () => g.me(),
+    uuid: () => g.uuid(),
+    today: () => g.today(),
+    demoRole: () => '',
+    queueDoc: id => g.queueDoc(id),
+    deviceId: 'phone',
+    flushRemote() {},
+    location: { hash: '#home' },
+    document: doc,
+    navigator: { onLine: true },
+    PeopleDir: {
+      TIMEOUT_MS: 1,
+      RENDER_ERROR: 'render-error',
+      LOAD_ERROR: 'err',
+      RETRY_LABEL: 'retry',
+      directoryView() { return 'ready'; },
+      syncNoteLead() { return ''; },
+      shouldRedraw() { return false; },
+      createLoader() {
+        return {
+          run() { return Promise.resolve({ skipped: 'test', changed: false }); },
+          failed() { return false; },
+          reset() {},
+        };
+      },
+    },
+    withTimeout: p => p,
+    ensureFirebase: () => Promise.resolve({ listUsers: () => Promise.resolve([]) }),
+    $(sel) { return doc.querySelector(sel); },
+    /**
+     * @param {string} type
+     * @param {(ev: any) => void} fn
+     */
+    addEventListener(type, fn) { listeners.push({ target: 'window', type, fn }); },
+  };
+  if (!opts || opts.scroll !== false) {
+    sandbox.scrollTo = (x, y) => { scrolls.push([x, y]); };
+  }
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/accounts-view.js'), 'utf8'), sandbox, { filename: 'accounts-view.js' });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/accounts-work.js'), 'utf8'), sandbox, { filename: 'accounts-work.js' });
+  vm.runInContext(
+    fs.readFileSync(path.join(ROOT, 'public/render.js'), 'utf8') + '\nglobalThis.__render = render;\nglobalThis.__sendNow = sendNow;\n',
+    sandbox,
+    { filename: 'render.js' },
+  );
+  /**
+   * @param {string} target
+   * @param {string} type
+   * @param {any} ev
+   */
+  function fire(target, type, ev) {
+    for (const item of listeners) {
+      if (item.target === target && item.type === type) item.fn(ev);
+    }
+  }
+  /**
+   * @param {Record<string, string>} dataset
+   */
+  function click(dataset) {
+    const button = {
+      id: '',
+      disabled: false,
+      dataset,
+      closest(sel) {
+        if (sel === 'button') return button;
+        return null;
+      },
+    };
+    fire('document', 'click', { target: button });
+  }
+  return {
+    scrolls,
+    location: sandbox.location,
+    render: /** @type {() => void} */ (sandbox.__render),
+    sendNow: /** @type {() => void} */ (sandbox.__sendNow),
+    main() { return mainHtml; },
+    hashchange() { fire('window', 'hashchange', {}); },
+    online() { fire('window', 'online', {}); },
+    /**
+     * @param {string} id
+     * @param {string} value
+     */
+    typeDate(id, value) {
+      const input = node(id);
+      input.value = value;
+      input.selectionStart = value.length;
+      input.selectionEnd = value.length;
+      active = input;
+      fire('document', 'input', { target: input });
+    },
+    click,
+  };
+}
+
+test('a route change scrolls to the top once and a same-route repaint does not', () => {
+  const shell = loadScrollShell();
+  const id = 'c-saved';
+  shell.location.hash = '#contractor/new';
+  shell.hashchange();
+  shell.render();
+  assert.deepEqual(shell.scrolls, [[0, 0]]);
+  assert.equal(shell.main().includes('render-error'), false);
+  shell.scrolls.length = 0;
+
+  shell.location.hash = '#contractor/' + id;
+  shell.hashchange();
+  shell.render();
+  assert.deepEqual(shell.scrolls, [[0, 0]]);
+  assert.equal(shell.location.hash, '#contractor/' + id);
+  shell.scrolls.length = 0;
+
+  shell.location.hash = '#people';
+  shell.hashchange();
+  assert.deepEqual(shell.scrolls, [[0, 0]]);
+  shell.scrolls.length = 0;
+  shell.location.hash = '#accounts';
+  shell.hashchange();
+  shell.render();
+  assert.deepEqual(shell.scrolls, [[0, 0]]);
+  assert.equal(shell.main().includes('render-error'), false);
+  shell.scrolls.length = 0;
+
+  shell.render();
+  shell.online();
+  store.outbox = ['sync-repaint'];
+  shell.sendNow();
+  assert.deepEqual(shell.scrolls, []);
+  assert.equal(shell.location.hash, '#accounts');
+
+  shell.location.hash = '#account/party-1';
+  shell.hashchange();
+  shell.render();
+  assert.deepEqual(shell.scrolls, [[0, 0]]);
+  shell.scrolls.length = 0;
+  shell.click({ acctab: 'statement' });
+  assert.equal(shell.location.hash, '#account/party-1');
+  assert.equal(shell.main().includes('id="statement-from"'), true);
+  shell.typeDate('statement-from', '2026-11-23');
+  assert.equal(shell.main().includes('id="statement-from"'), true);
+  shell.click({ acperiod: 'custom' });
+  assert.equal(shell.main().includes('id="statement-to"'), true);
+  shell.typeDate('statement-to', '2026-11-28');
+  assert.equal(shell.main().includes('id="statement-to"'), true);
+  shell.click({ acperiod: 'month' });
+  assert.equal(shell.location.hash, '#account/party-1');
+  assert.equal(shell.main().includes('id="statement-from"'), true);
+  assert.deepEqual(shell.scrolls, []);
+});
+
+test('render still runs when window.scrollTo is absent', () => {
+  const shell = loadScrollShell({ scroll: false });
+  shell.location.hash = '#contractor/new';
+  shell.hashchange();
+  shell.render();
+  shell.location.hash = '#accounts';
+  shell.hashchange();
+  assert.equal(shell.main().includes('render-error'), false);
+  assert.equal(shell.main().includes('حسابات'), true);
+  assert.deepEqual(shell.scrolls, []);
+});
