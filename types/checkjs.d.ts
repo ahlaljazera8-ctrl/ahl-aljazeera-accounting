@@ -1293,6 +1293,25 @@ interface AccountsViewApi {
   canCreateParty(user: { role?: string } | null | undefined): boolean;
   statementCaret(): { id: string; caret: number | null } | null;
   holdStatementFocus(previous: { id: string; caret: number | null } | null): void;
+  agreementCardBody(
+    row: {
+      partyId?: string;
+      projectId?: string;
+      description?: string;
+      method?: string;
+      lumpAmount?: number;
+      unitRate?: number;
+      unitQty?: number;
+      unitName?: string;
+      dayRate?: number;
+      milestoneAmount?: number;
+    },
+    ctx: {
+      parties?: ReadonlyArray<{ id?: string; name?: string } | null | undefined> | null;
+      projects?: ReadonlyArray<{ id?: string; name?: string } | null | undefined> | null;
+      mark?: string;
+    },
+  ): string;
 }
 
 interface PeopleRow {

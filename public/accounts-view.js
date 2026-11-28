@@ -348,15 +348,25 @@
   }
 
   /**
+   * Projects that appear on this person's agreements or txns and have a row.
+   * Chips and statement cards share this set. An id with no row is left out.
+   * @param {AccountModel} model
+   * @param {string} partyId
+   */
+  function scopeProjects(model, partyId) {
+    const ids = new Set();
+    for (const row of model.txns) if (row && row.partyId === partyId && row.projectId) ids.add(row.projectId);
+    for (const row of model.agreements) if (row && row.partyId === partyId && row.projectId) ids.add(row.projectId);
+    return model.projects.filter(project => project && ids.has(project.id));
+  }
+
+  /**
    * @param {AccountModel} model
    * @param {string} partyId
    */
   function scopePills(model, partyId) {
     const flag = readAccountScope();
-    const ids = new Set();
-    for (const row of model.txns) if (row && row.partyId === partyId && row.projectId) ids.add(row.projectId);
-    for (const row of model.agreements) if (row && row.partyId === partyId && row.projectId) ids.add(row.projectId);
-    const projects = model.projects.filter(project => project && ids.has(project.id));
+    const projects = scopeProjects(model, partyId);
     const allOn = flag.scope === 'all' ? ' on' : '';
     const proj = projects
       .map(project => {
@@ -387,20 +397,80 @@
     return scopePills(model, partyId) + '<div class="card"><div class="note">' + projectWord + '</div>' + body + balanceHtml(net) + quantityHtml(model, partyId) + '</div>';
   }
 
+  /** @type {Record<string, string>} */
+  const CARD_METHOD = {
+    lump: 'مبلغ مقطوع',
+    unit: 'حسب الإنجاز (الكمية × سعر الوحدة)',
+    daily: 'باليوم',
+    milestone: 'مرحلة',
+  };
+
+  /**
+   * @param {readonly ({ id?: string, name?: string } | null | undefined)[] | null | undefined} list
+   * @param {unknown} id
+   */
+  function nameOf(list, id) {
+    const found = (Array.isArray(list) ? list : []).find(item => item && item.id === id);
+    return found && found.name ? String(found.name) : '—';
+  }
+
+  /**
+   * Shared contract card. The caller computes mark. Money HTML is not escaped.
+   * @param {{
+   *   partyId?: string,
+   *   projectId?: string,
+   *   description?: string,
+   *   method?: string,
+   *   lumpAmount?: number,
+   *   unitRate?: number,
+   *   unitQty?: number,
+   *   unitName?: string,
+   *   dayRate?: number,
+   *   milestoneAmount?: number,
+   * }} row
+   * @param {{
+   *   parties?: readonly ({ id?: string, name?: string } | null | undefined)[] | null,
+   *   projects?: readonly ({ id?: string, name?: string } | null | undefined)[] | null,
+   *   mark?: string,
+   * }} ctx
+   */
+  function agreementCardBody(row, ctx) {
+    const source = row || {};
+    const bag = ctx || {};
+    const method = typeof source.method === 'string' ? source.method : '';
+    const label = CARD_METHOD[method] || '';
+    const mark = typeof bag.mark === 'string' ? bag.mark : '';
+    let html =
+      '<div class="kv"><span>المقاول</span><b>' + esc(nameOf(bag.parties, source.partyId)) + '</b></div>' +
+      '<div class="kv"><span>المشروع</span><b>' + esc(nameOf(bag.projects, source.projectId)) + '</b></div>' +
+      '<div class="kv"><span>الوصف</span><b>' + esc(source.description || '') + '</b></div>' +
+      '<div class="kv"><span>' + esc(label) + '</span>' + mark + '</div>';
+    if (method === 'lump' && typeof source.lumpAmount === 'number') {
+      html += '<div class="kv"><span>مبلغ</span>' + money(source.lumpAmount) + '</div>';
+    } else if (method === 'unit') {
+      if (typeof source.unitRate === 'number') html += '<div class="kv"><span>سعر الوحدة</span>' + money(source.unitRate) + '</div>';
+      if (typeof source.unitQty === 'number') html += '<div class="kv"><span>لكل كم</span><b>' + esc(source.unitQty) + '</b></div>';
+      if (source.unitName) html += '<div class="kv"><span>اسم الوحدة</span><b>' + esc(source.unitName) + '</b></div>';
+    } else if (method === 'daily' && typeof source.dayRate === 'number') {
+      html += '<div class="kv"><span>أجرة اليوم</span>' + money(source.dayRate) + '</div>';
+    } else if (method === 'milestone' && typeof source.milestoneAmount === 'number') {
+      html += '<div class="kv"><span>قيمة المرحلة</span>' + money(source.milestoneAmount) + '</div>';
+    }
+    return html;
+  }
+
   /**
    * @param {AccountModel} model
    * @param {string} partyId
    */
   function agreementsHtml(model, partyId) {
-    const methodName = { lump: 'مبلغ مقطوع', unit: 'حسب الإنجاز (الكمية × سعر الوحدة)', daily: 'باليوم', milestone: 'مرحلة' };
     const cards = model.agreements.filter(row => row && row.partyId === partyId && !String(row.id).startsWith('rev_'));
     if (!cards.length) return '<div class="card"><div class="note">لا توجد عقود.</div></div>';
     return cards
       .map(row => {
         const reversed = model.agreements.some(item => item && (item.id === 'rev_' + row.id || item.reversesId === row.id));
-        const method = methodName[/** @type {'lump'} */ (row.method)] || '';
         const mark = reversed ? '<small>معكوس</small>' : '';
-        return '<div class="card"><div class="kv"><span>الوصف</span><b>' + esc(row.description || '') + '</b></div><div class="kv"><span>' + esc(method) + '</span>' + mark + '</div></div>';
+        return '<div class="card">' + agreementCardBody(row, { parties: model.parties, projects: model.projects, mark }) + '</div>';
       })
       .join('');
   }
@@ -452,11 +522,118 @@
     return '<div class="pills">' + pills + '</div>' + empty + body;
   }
 
+  function statementApi() {
+    return (/** @type {Window} */ (/** @type {unknown} */ (globalThis))).AccountStatement;
+  }
+
   /**
+   * @param {{ lines: readonly { label: string, amount: number }[], pendingIds: readonly string[], unreviewedCashIds: readonly string[], overLimitIds: readonly string[] }} doc
+   */
+  function linesCard(doc) {
+    const lines = doc.lines.map(line => '<div class="kv"><span>' + esc(line.label) + '</span>' + money(line.amount) + '</div>').join('');
+    const pending = doc.pendingIds.length ? '<div class="note">بانتظار الاعتماد</div>' : '';
+    const blocked = doc.unreviewedCashIds.length || doc.overLimitIds.length ? '<div class="note">لا يُعتمد الكشف وفيه مبلغ غير مدقّق</div>' : '';
+    const note = '<div class="note">الكشف يُعتمد قبل أن يُقفل. الأرقام تُحسب من القيود.</div>';
+    return '<div class="card">' + lines + pending + blocked + note + '</div>';
+  }
+
+  /**
+   * @param {{ lines?: readonly { amount?: number }[] | null, pendingIds?: readonly string[] | null, unreviewedCashIds?: readonly string[] | null, overLimitIds?: readonly string[] | null } | null | undefined} statement
+   */
+  function hasFigures(statement) {
+    if (!statement) return false;
+    if (statement.pendingIds && statement.pendingIds.length) return true;
+    if (statement.unreviewedCashIds && statement.unreviewedCashIds.length) return true;
+    if (statement.overLimitIds && statement.overLimitIds.length) return true;
+    for (const line of statement.lines || []) {
+      if (line && typeof line.amount === 'number' && line.amount !== 0) return true;
+    }
+    return false;
+  }
+
+  /**
+   * @param {string} card
+   * @param {string} name
+   */
+  function withProjectName(card, name) {
+    const row = '<div class="kv"><span>المشروع</span><b>' + esc(name || '—') + '</b></div>';
+    const open = card.indexOf('>');
+    if (card.startsWith('<div class="card') && open > 0) return card.slice(0, open + 1) + row + card.slice(open + 1);
+    return row + card;
+  }
+
+  /**
+   * Filtered fold for one project id. An empty id is not a filter, so callers never pass ''.
    * @param {string} partyId
+   * @param {string} projectId
+   * @param {string} periodStart
+   * @param {string} periodEnd
+   */
+  function projectFold(partyId, projectId, periodStart, periodEnd) {
+    if (!projectId) return null;
+    const st = statementApi();
+    const flag = readAccountScope();
+    if (st && typeof st.periodStatement === 'function') {
+      const booked = st.periodStatement({
+        docs: txns(),
+        approvals: /** @type {StatementApprovalRow[]} */ (get(K.statementApprovals, []) || []),
+        syncErrors: syncErrors(),
+        outbox: /** @type {string[]} */ (get(K.outbox, []) || []),
+        partyId,
+        projectId,
+        periodKind: flag.periodKind,
+        periodStart,
+        periodEnd,
+        today: today(),
+      });
+      if (!booked) return null;
+      return { statement: booked, card: st.statementCardHtml(booked) };
+    }
+    if (typeof Accounts === 'undefined') return null;
+    const doc = Accounts.statementLines(txns(), {
+      partyId,
+      projectId,
+      syncErrors: syncErrors(),
+      periodStart,
+      periodEnd,
+    });
+    return { statement: doc, card: linesCard(doc) };
+  }
+
+  /**
+   * The combined card stays the unfiltered fold. Named cards are not summed into it.
+   * @param {AccountModel} model
+   * @param {string} partyId
+   * @param {string} combined
+   * @param {string} periodStart
+   * @param {string} periodEnd
+   */
+  function projectBreakdown(model, partyId, combined, periodStart, periodEnd) {
+    const flag = readAccountScope();
+    if (flag.scope === 'project') return combined;
+    const projects = scopeProjects(model, partyId);
+    /** @type {{ name: string, card: string }[]} */
+    const figured = [];
+    for (const project of projects) {
+      if (!project || !project.id) continue;
+      const built = projectFold(partyId, project.id, periodStart, periodEnd);
+      if (!built || !hasFigures(built.statement)) continue;
+      figured.push({ name: nameOf(model.projects, project.id), card: built.card });
+    }
+    if (figured.length >= 2) return combined + figured.map(item => withProjectName(item.card, item.name)).join('');
+    const first = figured[0];
+    const only = projects.length === 1 ? projects[0] : null;
+    const name = first ? first.name : only ? nameOf(model.projects, only.id) : '—';
+    return withProjectName(combined, name);
+  }
+
+  /**
+   * @param {AccountModel} model
+   * @param {string} partyId
+   * @param {string} scope
    * @param {string} pills
    */
-  function customStatement(partyId, pills) {
+  function customStatement(model, partyId, scope, pills) {
     const from = customRange.from;
     const to = customRange.to;
     const fromDay = Ledger.westernDigits(from);
@@ -464,8 +641,8 @@
     const dates =
       '<label class="field">من<input id="statement-from" value="' + esc(from) + '"></label>' +
       '<label class="field">إلى<input id="statement-to" value="' + esc(to) + '"></label>';
-    if (!fullDay(fromDay) || !fullDay(toDay) || fromDay > toDay) return pills + dates;
-    const st = (/** @type {Window} */ (/** @type {unknown} */ (globalThis))).AccountStatement;
+    if (!fullDay(fromDay) || !fullDay(toDay) || fromDay > toDay) return scope + pills + dates;
+    const st = statementApi();
     const flag = readAccountScope();
     if (st && typeof st.periodStatement === 'function') {
       const filter = balanceFilter(txns(), partyId);
@@ -481,11 +658,11 @@
         periodEnd: toDay,
         today: today(),
       });
-      if (!booked) return pills + dates;
-      const card = st.statementCardHtml(booked);
+      if (!booked) return scope + pills + dates;
+      const card = projectBreakdown(model, partyId, st.statementCardHtml(booked), fromDay, toDay);
       const projectId = flag.scope === 'project' ? flag.projectId : '';
       const must = projectId ? st.mustakhlasHtml(booked) : '';
-      return pills + dates + card + must;
+      return scope + pills + dates + card + must;
     }
     const scoped = balanceFilter(txns(), partyId);
     const doc = Accounts.statementLines(txns(), {
@@ -495,11 +672,8 @@
       periodStart: fromDay,
       periodEnd: toDay,
     });
-    const lines = doc.lines.map(line => '<div class="kv"><span>' + esc(line.label) + '</span>' + money(line.amount) + '</div>').join('');
-    const pending = doc.pendingIds.length ? '<div class="note">بانتظار الاعتماد</div>' : '';
-    const blocked = doc.unreviewedCashIds.length || doc.overLimitIds.length ? '<div class="note">لا يُعتمد الكشف وفيه مبلغ غير مدقّق</div>' : '';
-    const note = '<div class="note">الكشف يُعتمد قبل أن يُقفل. الأرقام تُحسب من القيود.</div>';
-    return pills + dates + '<div class="card">' + lines + pending + blocked + note + '</div>';
+    const card = projectBreakdown(model, partyId, linesCard(doc), fromDay, toDay);
+    return scope + pills + dates + card;
   }
 
   /**
@@ -508,13 +682,14 @@
    */
   function statementHtml(model, partyId) {
     const flag = readAccountScope();
+    const scope = scopePills(model, partyId);
     const customOn = customRange.on;
     const weekOn = !customOn && flag.periodKind === 'week' ? ' on' : '';
     const monthOn = !customOn && flag.periodKind === 'month' ? ' on' : '';
     const customClass = customOn ? ' on' : '';
     const pills =
       '<div class="pills"><button type="button" class="pill' + weekOn + '" data-acperiod="week">أسبوعي</button><button type="button" class="pill' + monthOn + '" data-acperiod="month">شهري</button><button type="button" class="pill' + customClass + '" data-acperiod="custom">مخصص</button></div>';
-    if (customOn) return customStatement(partyId, pills);
+    if (customOn) return customStatement(model, partyId, scope, pills);
     const doc = statementFor(model.user, partyId);
     const period = accountPeriod();
     const shown = dateDraft == null ? flag.anchorDate : dateDraft;
@@ -524,21 +699,19 @@
       : '';
     const dates = field + bounds;
     const booked = period ? bookedStatement(partyId) : null;
-    const st = (/** @type {Window} */ (/** @type {unknown} */ (globalThis))).AccountStatement;
-    if (booked && st) {
-      const card = st.statementCardHtml(booked);
+    const st = statementApi();
+    if (booked && st && period) {
+      const card = projectBreakdown(model, partyId, st.statementCardHtml(booked), period.periodStart, period.periodEnd);
       const projectId = flag.scope === 'project' ? flag.projectId : '';
       const must = projectId ? st.mustakhlasHtml(booked) : '';
       const totals = projectId
         ? st.totalsCardHtml(st.contractorTotals(/** @type {readonly LedgerEntry[]} */ (get(K.entries, []) || []), txns(), syncErrors(), { projectId }))
         : '';
-      return pills + dates + card + must + totals;
+      return scope + pills + dates + card + must + totals;
     }
-    const lines = doc.lines.map(line => '<div class="kv"><span>' + esc(line.label) + '</span>' + money(line.amount) + '</div>').join('');
-    const pending = doc.pendingIds.length ? '<div class="note">بانتظار الاعتماد</div>' : '';
-    const blocked = doc.unreviewedCashIds.length || doc.overLimitIds.length ? '<div class="note">لا يُعتمد الكشف وفيه مبلغ غير مدقّق</div>' : '';
-    const note = '<div class="note">الكشف يُعتمد قبل أن يُقفل. الأرقام تُحسب من القيود.</div>';
-    return pills + dates + '<div class="card">' + lines + pending + blocked + note + '</div>';
+    const plain = linesCard(doc);
+    const card = period ? projectBreakdown(model, partyId, plain, period.periodStart, period.periodEnd) : plain;
+    return scope + pills + dates + card;
   }
 
   /**
@@ -806,6 +979,7 @@
     modelFor,
     accountHtml,
     listHtml,
+    agreementCardBody,
     statementFor,
     commitDoc,
     partyErrors,

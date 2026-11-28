@@ -1963,6 +1963,15 @@ function loadScrollShell(opts) {
     get() { return mainHtml; },
     set(html) { mainHtml = String(html); },
   });
+  Object.defineProperty(main, 'textContent', {
+    configurable: true,
+    get() { return mainHtml; },
+    set(value) { mainHtml = value ? String(value) : ''; },
+  });
+  main.appendChild = child => {
+    const id = child && child.id ? String(child.id) : '';
+    if (id) mainHtml += '<div id="' + id + '"></div>';
+  };
   const doc = {
     /**
      * @param {string} type
@@ -2166,7 +2175,187 @@ test('render still runs when window.scrollTo is absent', () => {
   shell.render();
   shell.location.hash = '#accounts';
   shell.hashchange();
-  assert.equal(shell.main().includes('render-error'), false);
-  assert.equal(shell.main().includes('حسابات'), true);
+  assert.equal(shell.main().includes('render-error'), false, shell.main().slice(0, 240));
+  assert.equal(shell.main().includes('حسابات'), true, shell.main().slice(0, 240));
   assert.deepEqual(shell.scrolls, []);
+});
+
+function renderFns() {
+  const src = fs.readFileSync(path.join(ROOT, 'public/render.js'), 'utf8');
+  const escLine = src.split('\n').find(line => line.startsWith('const esc = '));
+  const moneyLine = src.split('\n').find(line => line.startsWith('const money = '));
+  /** @type {any} */
+  const sandbox = { L: Ledger };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(escLine + '\n' + moneyLine + '\nglobalThis.__esc = esc;\nglobalThis.__money = money;\n', sandbox);
+  return {
+    esc: /** @type {(value: unknown) => string} */ (sandbox.__esc),
+    money: /** @type {(n: number) => string} */ (sandbox.__money),
+  };
+}
+
+function installPainted() {
+  const fns = renderFns();
+  const next = api();
+  next.esc = fns.esc;
+  next.money = fns.money;
+  UI.install(next);
+  Work.install(next);
+  return { view: next, money: fns.money };
+}
+
+/**
+ * @param {Record<string, unknown>} row
+ */
+function paintAgreement(row) {
+  reset();
+  store.parties = [{ id: 'party-1', name: 'حسن' }];
+  store.projects = [{ id: 'job', name: 'مشروع المدرسة', status: 'active' }];
+  store.agreements = [row];
+  const painted = installPainted();
+  const list = painted.view.views.contractor('');
+  const detail = painted.view.views.contractor(String(row.id));
+  const model = UI.modelFor(g.me());
+  model.screen.tab = 'agreements';
+  const person = UI.accountHtml(model, 'party-1');
+  return { list, detail, person, money: painted.money, view: painted.view };
+}
+
+const HOSTILE = '<img src=x onerror=1>';
+
+test('agreement cards show the contractor, the project, and the daily rate', () => {
+  const row = {
+    id: 'ag-day',
+    partyId: 'party-1',
+    projectId: 'job',
+    method: 'daily',
+    description: 'اجر يومي',
+    dayRate: 30000,
+    currency: 'IQD',
+  };
+  const painted = paintAgreement(row);
+  const rate = painted.money(30000);
+  for (const html of [painted.list, painted.detail, painted.person]) {
+    assert.equal(html.includes('<div class="kv"><span>المقاول</span><b>حسن</b></div>'), true, html);
+    assert.equal(html.includes('<div class="kv"><span>المشروع</span><b>مشروع المدرسة</b></div>'), true, html);
+    assert.equal(html.includes('<div class="kv"><span>الوصف</span><b>اجر يومي</b></div>'), true, html);
+    assert.equal(html.includes('<span>باليوم</span>'), true, html);
+    assert.equal(html.includes('<span>أجرة اليوم</span>' + rate), true, html);
+    assert.equal(html.includes('&lt;b class="num"&gt;'), false);
+  }
+  assert.equal(rate, '<b class="num">30,000 د.ع</b>');
+});
+
+test('a missing party or project shows the em dash on the agreement card', () => {
+  reset();
+  store.parties = [{ id: 'party-1', name: 'حسن' }];
+  store.projects = [{ id: 'job', name: 'مشروع المدرسة', status: 'active' }];
+  store.agreements = [{
+    id: 'ag-miss',
+    partyId: 'party-x',
+    projectId: 'job-x',
+    method: 'daily',
+    description: 'بلا اسم',
+    dayRate: 1000,
+  }];
+  const painted = installPainted();
+  const list = painted.view.views.contractor('');
+  const detail = painted.view.views.contractor('ag-miss');
+  for (const html of [list, detail]) {
+    assert.equal(html.includes('<span>المقاول</span><b>—</b>'), true, html);
+    assert.equal(html.includes('<span>المشروع</span><b>—</b>'), true, html);
+  }
+  store.agreements = [{
+    id: 'ag-miss',
+    partyId: 'party-1',
+    projectId: 'job-x',
+    method: 'daily',
+    description: 'بلا اسم',
+    dayRate: 1000,
+  }];
+  const model = UI.modelFor(g.me());
+  model.screen.tab = 'agreements';
+  const person = UI.accountHtml(model, 'party-1');
+  assert.equal(person.includes('<span>المقاول</span><b>حسن</b>'), true, person);
+  assert.equal(person.includes('<span>المشروع</span><b>—</b>'), true, person);
+});
+
+test('agreement card names are escaped and the rate HTML is not', () => {
+  const row = {
+    id: 'ag-day',
+    partyId: 'party-1',
+    projectId: 'job',
+    method: 'unit',
+    description: 'كاشي',
+    unitRate: 25000,
+    unitQty: 4,
+    unitName: HOSTILE,
+    currency: 'IQD',
+  };
+  reset();
+  store.parties = [{ id: 'party-1', name: HOSTILE }];
+  store.projects = [{ id: 'job', name: HOSTILE, status: 'active' }];
+  store.agreements = [row];
+  const painted = installPainted();
+  const rate = painted.money(25000);
+  const model = UI.modelFor(g.me());
+  model.screen.tab = 'agreements';
+  const pages = [painted.view.views.contractor(''), painted.view.views.contractor('ag-day'), UI.accountHtml(model, 'party-1')];
+  for (const html of pages) {
+    assert.equal(html.includes('&lt;img'), true, html);
+    assert.equal(html.includes('<img'), false, html);
+    assert.equal(html.includes('<span>سعر الوحدة</span>' + rate), true, html);
+    assert.equal(html.includes('<span>لكل كم</span><b>4</b>'), true, html);
+    assert.equal(html.includes('<span>اسم الوحدة</span><b>&lt;img src=x onerror=1&gt;</b>'), true, html);
+    assert.equal(html.includes(Work.pendingAmeer.unitByProgress), true, html);
+    assert.equal(html.includes('&lt;b class="num"&gt;'), false);
+  }
+});
+
+test('lump, unit, and milestone cards show the agreed amount', () => {
+  const cases = [
+    { method: 'lump', lumpAmount: 800000, label: 'مبلغ', amount: 800000, methodLabel: 'مبلغ مقطوع' },
+    { method: 'unit', unitRate: 15000, unitQty: 10, unitName: 'متر', label: 'سعر الوحدة', amount: 15000, methodLabel: Work.pendingAmeer.unitByProgress },
+    { method: 'milestone', milestoneAmount: 400000, label: 'قيمة المرحلة', amount: 400000, methodLabel: 'مرحلة' },
+  ];
+  for (const item of cases) {
+    const painted = paintAgreement(Object.assign({
+      id: 'ag-rate',
+      partyId: 'party-1',
+      projectId: 'job',
+      description: 'اتفاق',
+      currency: 'IQD',
+    }, item));
+    const rate = '<span>' + item.label + '</span>' + painted.money(item.amount);
+    for (const html of [painted.list, painted.detail, painted.person]) {
+      assert.equal(html.includes('<span>' + item.methodLabel + '</span>'), true, item.method);
+      assert.equal(html.includes(rate), true, item.method + ' ' + html);
+    }
+  }
+});
+
+test('a refused reversal stays unmarked on the work card and marked on the person card', () => {
+  const row = {
+    id: 'ag-day',
+    partyId: 'party-1',
+    projectId: 'job',
+    method: 'daily',
+    description: 'اجر يومي',
+    dayRate: 30000,
+  };
+  const painted = paintAgreement(row);
+  store.agreements.push({ id: 'rev_ag-day', reversesId: 'ag-day' });
+  store.syncErrors = { 'rev_ag-day': 'رُفض الإرسال' };
+  const list = painted.view.views.contractor('');
+  const detail = painted.view.views.contractor('ag-day');
+  assert.equal(list.includes('معكوس'), false, list);
+  assert.equal(detail.includes('معكوس'), false, detail);
+  const model = UI.modelFor(g.me());
+  model.screen.tab = 'agreements';
+  const person = UI.accountHtml(model, 'party-1');
+  assert.equal(person.includes('<small>معكوس</small>'), true, person);
+  store.syncErrors = {};
+  assert.equal(painted.view.views.contractor('').includes('<small>معكوس</small>'), true);
+  assert.equal(painted.view.views.contractor('ag-day').includes('<small>معكوس</small>'), true);
 });

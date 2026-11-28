@@ -64,6 +64,7 @@ g.set = (key, value) => { store[key] = value; return Promise.resolve(); };
 g.queueDoc = id => { if (!store.outbox.includes(id)) store.outbox = store.outbox.concat([id]); };
 
 const UI = require('../../public/accounts-view.js');
+g.AccountsView = UI;
 const Work = require('../../public/accounts-work.js');
 const Pay = require('../../public/accounts-payment.js');
 g.AccountPayment = Pay;

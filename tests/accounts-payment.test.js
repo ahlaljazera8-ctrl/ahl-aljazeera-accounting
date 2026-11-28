@@ -1286,6 +1286,7 @@ test('groupThousands and plainAmount keep commas out of the saved number', () =>
   assert.equal(Pay.plainAmount('0,700,000'), 700000);
   assert.equal(Pay.groupThousands(',500'), ',500');
   assert.equal(Pay.plainAmount('١٠٠٠٠٠'), 100000);
+  assert.equal(Pay.plainAmount('٣٠٠٠٠'), 30000);
   assert.equal(Pay.plainAmount('\u06F7\u06F0\u06F0\u06F0\u06F0\u06F0'), 700000);
   assert.equal(Pay.plainAmount('١٠٠\u066C٠٠٠'), 100000);
   assert.equal(Pay.groupThousands('١٠٠٠٠٠'), '100,000');
