@@ -918,6 +918,25 @@ test('two projects keep the unfiltered combined card and add a named card each',
   assert.equal(html.includes('data-mustakhlas="1"'), false, html);
 });
 
+test('two projects with only one figured keep one combined card and no duplicate', () => {
+  g.AccountStatement = require('../public/accounts-statement.js');
+  installRealMoney();
+  weekScope();
+  store.parties = [{ id: 'p1', name: 'حسن' }];
+  store.projects = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+  store.agreements = [{ id: 'ag-b', partyId: 'p1', projectId: 'b', method: 'daily', description: 'x' }];
+  store.accountTxns = approved('m-a', 700000, 'a');
+  const html = statementPage();
+  const cards = splitCards(html, '<div class="card" data-st-card="1">');
+  assert.equal(html.includes('data-acproj="a"'), true, html);
+  assert.equal(html.includes('data-acproj="b"'), true, html);
+  assert.equal(cards.length, 1, html);
+  assert.equal(cards[0].includes('<span>المشروع</span><b>A</b>'), true, cards[0]);
+  assert.equal(cards[0].includes(owed(700000, true)), true, cards[0]);
+  assert.equal(html.includes('<span>المشروع</span><b>B</b>'), false, html);
+  assert.equal(html.includes('بدون مشروع'), false);
+});
+
 test('an orphan project id and an empty projectId stay in the combined card only', () => {
   g.AccountStatement = require('../public/accounts-statement.js');
   installRealMoney();

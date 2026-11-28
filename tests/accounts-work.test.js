@@ -2242,7 +2242,7 @@ test('agreement cards show the contractor, the project, and the daily rate', () 
     assert.equal(html.includes('<div class="kv"><span>الوصف</span><b>اجر يومي</b></div>'), true, html);
     assert.equal(html.includes('<span>باليوم</span>'), true, html);
     assert.equal(html.includes('<span>أجرة اليوم</span>' + rate), true, html);
-    assert.equal(html.includes('&lt;b class="num"&gt;'), false);
+    assert.equal(html.includes('&lt;b'), false, html);
   }
   assert.equal(rate, '<b class="num">30,000 د.ع</b>');
 });
@@ -2309,7 +2309,7 @@ test('agreement card names are escaped and the rate HTML is not', () => {
     assert.equal(html.includes('<span>لكل كم</span><b>4</b>'), true, html);
     assert.equal(html.includes('<span>اسم الوحدة</span><b>&lt;img src=x onerror=1&gt;</b>'), true, html);
     assert.equal(html.includes(Work.pendingAmeer.unitByProgress), true, html);
-    assert.equal(html.includes('&lt;b class="num"&gt;'), false);
+    assert.equal(html.includes('&lt;b'), false, html);
   }
 });
 

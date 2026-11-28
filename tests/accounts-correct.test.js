@@ -1242,10 +1242,10 @@ test('live money HTML is not escaped on the deduct line, the approved-work line,
       assert.equal(html.includes(painted), true, String(amount));
       assert.equal(painted.startsWith('<b class="num">'), true);
     }
-    assert.equal(html.includes('&lt;b class="num"&gt;'), false);
-    assert.equal(html.includes('<span>السلف المصروفة له</span>' + htmlMoney(500000)), true);
-    assert.equal(html.includes('<span>عمل معتمد</span>' + htmlMoney(600000)), true);
-    assert.equal(html.includes('<span>الخصومات ومرتجعات المواد</span>' + htmlMoney(50000)), true);
+    assert.equal(html.includes('&lt;b'), false, html);
+    assert.equal(html.includes('<h2>خصم</h2><div class="kv"><span>عمل معتمد</span>' + htmlMoney(600000)), true, html);
+    assert.equal(html.includes('<span>السلف المصروفة له</span>' + htmlMoney(500000)), true, html);
+    assert.equal(html.includes('<span>الخصومات ومرتجعات المواد</span>' + htmlMoney(50000)), true, html);
   });
 });
 
