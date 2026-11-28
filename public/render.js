@@ -1361,6 +1361,7 @@ function setFormMsg(text, kind) {
   if (state.formMsgKind === 'saved') box.innerHTML = '<span class="pill warn">✓ حُفظ على الهاتف · لم يُرسل بعد</span>';
   else box.textContent = state.formMsg;
 }
+let lastRouteKey = '';
 function renderScreen() {
   captureForm();
   if (state.dropForeman) {
@@ -1424,6 +1425,11 @@ function renderScreen() {
   $('#title').textContent = heading;
   const statementCaret = window.AccountsView && typeof AccountsView.statementCaret === 'function' ? AccountsView.statementCaret() : null;
   $('#main').innerHTML = /** @type {Record<string, (arg?: string) => string>} */ (views)[v](arg) + confirmDialog();
+  const routeKey = v + '/' + (arg || '');
+  if (routeKey !== lastRouteKey) {
+    lastRouteKey = routeKey;
+    if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+  }
   if (statementCaret && window.AccountsView && typeof AccountsView.holdStatementFocus === 'function') AccountsView.holdStatementFocus(statementCaret);
   if (!demoRole() && L.can(u, 'owner') && (v === 'people' || v === 'person')) refreshDirectory('render');
 }
