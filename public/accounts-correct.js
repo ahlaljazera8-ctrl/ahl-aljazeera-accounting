@@ -829,7 +829,7 @@
     const appr = index.byId[apprId];
     const apprOutside = !!(appr && !inErrors(apprId));
     const apprLive = apprOutside && Accounts.rowLive(appr, index);
-    let html = '<div class="kv"><span>' + esc(SENTENCE.deducts) + '</span><b>' + esc(money(typeof deduct.amount === 'number' ? deduct.amount : 0)) + '</b></div>';
+    let html = '<div class="kv"><span>' + esc(SENTENCE.deducts) + '</span>' + money(typeof deduct.amount === 'number' ? deduct.amount : 0) + '</div>';
     if (typeof deduct.description === 'string' && deduct.description) html += note(deduct.description);
     if (!apprOutside) {
       html += note(SENTENCE.pending);
@@ -872,7 +872,7 @@
       shown.push(approval.id);
       const amount = typeof approval.amount === 'number' ? approval.amount : 0;
       html += '<div class="card"><h2>' + esc(SENTENCE.deduct) + '</h2>';
-      html += '<div class="kv"><span>' + esc(SENTENCE.approvedWork) + '</span><b>' + esc(money(amount)) + '</b></div>';
+      html += '<div class="kv"><span>' + esc(SENTENCE.approvedWork) + '</span>' + money(amount) + '</div>';
       html += note(SENTENCE.approved);
       const live = liveDeductSum(approval.id, index);
       if (live > amount) html += note(SENTENCE.over);
@@ -935,7 +935,7 @@
       any = true;
       const label = rowLabel(row);
       const amount = typeof row.amount === 'number' ? money(row.amount) : '';
-      rowsHtml += '<div class="kv"><span>' + esc(label) + '</span><b>' + esc(amount) + '</b></div>';
+      rowsHtml += '<div class="kv"><span>' + esc(label) + '</span>' + amount + '</div>';
       if (mode === 'dependent') {
         rowsHtml += note(SENTENCE.dependent);
         continue;

@@ -889,6 +889,56 @@
     return agreementList();
   }
 
+  /**
+   * @param {unknown} value
+   */
+  function textOf(value) {
+    return typeof value === 'string' ? value : undefined;
+  }
+
+  /**
+   * @param {unknown} value
+   */
+  function numOf(value) {
+    return typeof value === 'number' ? value : undefined;
+  }
+
+  /**
+   * @param {readonly Record<string, unknown>[]} list
+   */
+  function namedDirectory(list) {
+    /** @type {{ id: string, name: string }[]} */
+    const out = [];
+    for (const item of list) {
+      if (!item || typeof item.id !== 'string') continue;
+      out.push({ id: item.id, name: typeof item.name === 'string' ? item.name : '' });
+    }
+    return out;
+  }
+
+  /**
+   * @param {StoredAgreement | Record<string, unknown>} row
+   * @param {string} mark
+   */
+  function agreementCard(row, mark) {
+    const bag = /** @type {Record<string, unknown>} */ (row);
+    return AccountsView.agreementCardBody(
+      {
+        partyId: textOf(bag.partyId),
+        projectId: textOf(bag.projectId),
+        description: textOf(bag.description),
+        method: textOf(bag.method),
+        lumpAmount: numOf(bag.lumpAmount),
+        unitRate: numOf(bag.unitRate),
+        unitQty: numOf(bag.unitQty),
+        unitName: textOf(bag.unitName),
+        dayRate: numOf(bag.dayRate),
+        milestoneAmount: numOf(bag.milestoneAmount),
+      },
+      { parties: namedDirectory(rows(K.parties)), projects: namedDirectory(rows(K.projects)), mark },
+    );
+  }
+
   function agreementList() {
     screen.creating = false;
     const open = costOpen();
@@ -896,11 +946,9 @@
       .filter(row => row && typeof row.id === 'string' && row.id.indexOf('rev_') !== 0)
       .map(row => {
         const id = String(row.id);
-        const method = /** @type {PayMethod} */ (row.method);
-        const label = METHOD_LABEL[method] || '';
         const mark = liveReversal(id) ? '<small>معكوس</small>' : '';
         const href = typeof DomSafe !== 'undefined' && DomSafe.isSafeId(id) ? '#contractor/' + DomSafe.projectAttr(id) : '#contractor';
-        return '<a class="card proj" href="' + href + '"><div class="kv"><span>الوصف</span><b>' + esc(row.description || '') + '</b></div><div class="kv"><span>' + esc(label) + '</span>' + mark + '</div></a>';
+        return '<a class="card proj" href="' + href + '">' + agreementCard(row, mark) + '</a>';
       })
       .join('');
     const button = open ? '<button type="button" class="btn" id="act-new-agreement">عقد عمل جديد</button>' : '';
@@ -964,7 +1012,6 @@
     const agreement = storedAgreement(id);
     if (!agreement) return '<button type="button" class="mini" id="back-contractor">رجوع</button><div class="card">الاتفاق غير موجود</div>';
     const cancelled = liveReversal(id);
-    const label = METHOD_LABEL[agreement.method] || '';
     const errors = syncErrors();
     const refused = errors['rev_' + id];
     const body = currentBody(id);
@@ -1019,8 +1066,7 @@
     const rejectNote = rejected ? '<div class="note">مرفوض</div>' : '';
     return (
       '<button type="button" class="mini" id="back-contractor">رجوع</button>' +
-      '<div class="card"><div class="kv"><span>الوصف</span><b>' + esc(agreement.description) + '</b></div>' +
-      '<div class="kv"><span>' + esc(label) + '</span>' + (cancelled ? '<small>معكوس</small>' : '') + '</div>' +
+      '<div class="card">' + agreementCard(agreement, cancelled ? '<small>معكوس</small>' : '') +
       notes.map(note => '<div class="note">' + esc(note) + '</div>').join('') +
       refuseNote + rejectNote + '</div>' + work + cancel +
       '<div id="cw-msg" class="msg">' + esc(screen.msg || '') + '</div>'

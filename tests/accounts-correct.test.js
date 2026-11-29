@@ -1,5 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
 
 const Ledger = require('../public/ledger.js');
 const Accounts = require('../public/accounts.js');
@@ -1195,5 +1198,68 @@ test('T-I32 the remedy names another measurement before ending this one', () => 
     const alone = open(view, SLOT_AG);
     assert.equal(alone.includes(S14), true);
     assert.ok(S14.indexOf('خصومات') >= 0 && S14.indexOf('خصومات') < S14.indexOf('الاعتماد'));
+  });
+});
+
+function renderMoney() {
+  const root = path.join(__dirname, '..');
+  const line = fs.readFileSync(path.join(root, 'public/render.js'), 'utf8').split('\n').find(item => item.startsWith('const money = '));
+  /** @type {any} */
+  const sandbox = { L: Ledger };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(line + '\nglobalThis.__money = money;\n', sandbox);
+  return /** @type {(n: number) => string} */ (sandbox.__money);
+}
+
+/**
+ * @param {((n: number) => string) | null} moneyFn
+ */
+function installMoney(moneyFn) {
+  const next = api();
+  if (moneyFn) next.money = moneyFn;
+  else delete next.money;
+  UI.install(next);
+  Work.install(next);
+  Pay.install(next);
+  Correct.install(next);
+  return next;
+}
+
+test('live money HTML is not escaped on the deduct line, the approved-work line, or the reverse card', () => {
+  reset();
+  seedUnit();
+  store.accountTxns = store.accountTxns.concat([
+    cash('adv-html', 'advanceLabor', { amount: 500000 }),
+    deduct('d-html', 'appr_m1', 50000, 50000),
+  ]);
+  const htmlMoney = renderMoney();
+  const view = installMoney(htmlMoney);
+  withStart('2026-11-01', () => {
+    const html = open(view);
+    for (const amount of [500000, 600000, 50000]) {
+      const painted = htmlMoney(amount);
+      assert.equal(html.includes(painted), true, String(amount));
+      assert.equal(painted.startsWith('<b class="num">'), true);
+    }
+    assert.equal(html.includes('&lt;b'), false, html);
+    assert.equal(html.includes('<h2>خصم</h2><div class="kv"><span>عمل معتمد</span>' + htmlMoney(600000)), true, html);
+    assert.equal(html.includes('<span>السلف المصروفة له</span>' + htmlMoney(500000)), true, html);
+    assert.equal(html.includes('<span>الخصومات ومرتجعات المواد</span>' + htmlMoney(50000)), true, html);
+  });
+});
+
+test('a missing viewApi.money still prints the plain dinar amount', () => {
+  reset();
+  seedUnit();
+  store.accountTxns = store.accountTxns.concat([cash('adv-plain', 'advanceLabor', { amount: 500000 })]);
+  const view = installMoney(null);
+  withStart('2026-11-01', () => {
+    const html = open(view);
+    const plain = Ledger.fmt(500000) + ' د.ع';
+    assert.equal(plain.includes('<'), false);
+    assert.equal(html.includes('<span>السلف المصروفة له</span>' + plain), true, html);
+    assert.equal(html.includes('<span>السلف المصروفة له</span></div>'), false);
+    assert.equal(html.includes('<b class="num">'), false);
   });
 });

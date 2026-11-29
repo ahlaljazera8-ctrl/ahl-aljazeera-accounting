@@ -1,5 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
 const Ledger = require('../public/ledger.js');
 const Accounts = require('../public/accounts.js');
 const DomSafe = require('../public/dom-safe.js');
@@ -764,6 +767,268 @@ test('a custom range keeps a half-typed date and reads Arabic digits', () => {
     UI.holdStatementFocus(toHeld);
     assert.equal(active.id, 'statement-to');
     assert.equal(fields['statement-to'].caret, 10);
+  } finally {
+    g.document = prevDoc;
+    UI.onClick(/** @type {any} */ ({ id: '', disabled: false, dataset: { acperiod: 'week' } }));
+    UI.writeAccountScope({ scope: 'all', projectId: '', periodKind: 'week', anchorDate: '2026-11-16' });
+  }
+});
+
+const HOSTILE = '<img src=x onerror=1>';
+
+function renderFns() {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'public/render.js'), 'utf8');
+  const escLine = src.split('\n').find(line => line.startsWith('const esc = '));
+  const moneyLine = src.split('\n').find(line => line.startsWith('const money = '));
+  /** @type {any} */
+  const sandbox = { L: Ledger };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(escLine + '\n' + moneyLine + '\nglobalThis.__esc = esc;\nglobalThis.__money = money;\n', sandbox);
+  return {
+    esc: /** @type {(value: unknown) => string} */ (sandbox.__esc),
+    money: /** @type {(n: number) => string} */ (sandbox.__money),
+  };
+}
+
+function installRealMoney() {
+  const fns = renderFns();
+  UI.install({
+    views: {},
+    titles: {},
+    state: {},
+    render() {},
+    esc: fns.esc,
+    money: fns.money,
+    queueDoc() {},
+    confirmShell: () => '',
+    lastSyncAt: () => 0,
+    formatSyncTime: () => '',
+  });
+  return fns;
+}
+
+function weekScope() {
+  g.today = () => '2026-11-16';
+  UI.onClick(/** @type {any} */ ({ id: '', disabled: false, dataset: { acperiod: 'week' } }));
+  UI.writeAccountScope({ scope: 'all', projectId: '', periodKind: 'week', anchorDate: '2026-11-16' });
+}
+
+function statementPage() {
+  const model = ownerModel();
+  model.screen.tab = 'statement';
+  return UI.accountHtml(model, 'p1');
+}
+
+/**
+ * @param {string} html
+ * @param {string} mark
+ */
+function splitCards(html, mark) {
+  /** @type {string[]} */
+  const bits = [];
+  let from = 0;
+  while (from < html.length) {
+    const at = html.indexOf(mark, from);
+    if (at < 0) break;
+    const next = html.indexOf(mark, at + mark.length);
+    bits.push(html.slice(at, next < 0 ? html.length : next));
+    from = next < 0 ? html.length : next;
+  }
+  return bits;
+}
+
+/**
+ * @param {string} id
+ * @param {number} amount
+ * @param {string} projectId
+ */
+function approved(id, amount, projectId) {
+  return [
+    { id, purpose: 'laborQty', ledger: 'labor', partyId: 'p1', projectId, txnDate: '2026-11-16', currency: 'IQD' },
+    { id: 'appr_' + id, purpose: 'approveLabor', kind: 'appr', amount, targetId: id, ledger: 'labor', partyId: 'p1', projectId, txnDate: '2026-11-16', currency: 'IQD' },
+  ];
+}
+
+/**
+ * @param {string} id
+ * @param {number} amount
+ * @param {string} projectId
+ */
+function advanceRow(id, amount, projectId) {
+  return { id, purpose: 'advanceLabor', amount, ledger: 'labor', partyId: 'p1', projectId, txnDate: '2026-11-16', currency: 'IQD' };
+}
+
+/**
+ * @param {number} amount
+ * @param {boolean} him
+ */
+function owed(amount, him) {
+  return Ledger.fmt(Math.abs(amount)) + ' د.ع ' + (him ? 'مستحق له' : 'مستحق عليه');
+}
+
+test('the statement and the custom range show project chips, including a single project', () => {
+  installRealMoney();
+  weekScope();
+  store.parties = [{ id: 'p1', name: 'حسن' }];
+  store.projects = [{ id: 'job', name: 'مشروع المدرسة' }, { id: 'idle', name: 'Idle' }];
+  store.agreements = [
+    { id: 'ag-job', partyId: 'p1', projectId: 'job', method: 'daily', description: 'x' },
+    { id: 'ag-miss', partyId: 'p1', projectId: 'no-row', method: 'daily', description: 'x' },
+  ];
+  store.accountTxns = [];
+  const html = statementPage();
+  assert.equal(html.includes('data-acscope="all"'), true, html);
+  assert.equal(html.includes('data-acproj="job"'), true, html);
+  assert.equal(html.includes('data-acproj="idle"'), false, html);
+  assert.equal(html.includes('data-acproj="no-row"'), false, html);
+  assert.equal(html.includes('<span>المشروع</span><b>مشروع المدرسة</b>'), true, html);
+  assert.equal(splitCards(html, '<div class="card">').length, 1, html);
+  UI.onClick(/** @type {any} */ ({ id: '', disabled: false, dataset: { acperiod: 'custom' } }));
+  UI.onInput(/** @type {any} */ ({ id: 'statement-from', value: '', selectionStart: 0 }));
+  UI.onInput(/** @type {any} */ ({ id: 'statement-to', value: '', selectionStart: 0 }));
+  const custom = statementPage();
+  assert.equal(custom.includes('data-acscope="all"'), true, custom);
+  assert.equal(custom.includes('data-acproj="job"'), true, custom);
+  assert.equal(custom.includes('رصيد أول المدة'), false, custom);
+});
+
+test('two projects keep the unfiltered combined card and add a named card each', () => {
+  g.AccountStatement = require('../public/accounts-statement.js');
+  installRealMoney();
+  weekScope();
+  store.parties = [{ id: 'p1', name: 'حسن' }];
+  store.projects = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+  store.agreements = [];
+  store.accountTxns = [...approved('m-a', 700000, 'a'), advanceRow('adv-b', 300000, 'b')];
+  const html = statementPage();
+  const cards = splitCards(html, '<div class="card" data-st-card="1">');
+  assert.equal(cards.length, 3, html);
+  assert.equal(cards[0].includes('<span>المشروع</span>'), false, cards[0]);
+  assert.equal(cards[0].includes(owed(400000, true)), true, cards[0]);
+  assert.equal(cards[1].includes('<span>المشروع</span><b>A</b>'), true, cards[1]);
+  assert.equal(cards[1].includes(owed(700000, true)), true, cards[1]);
+  assert.equal(cards[2].includes('<span>المشروع</span><b>B</b>'), true, cards[2]);
+  assert.equal(cards[2].includes(owed(300000, false)), true, cards[2]);
+  const combined = Accounts.balances(store.accountTxns, { partyId: 'p1' }).net;
+  const named = Accounts.balances(store.accountTxns, { partyId: 'p1', projectId: 'a' }).net
+    + Accounts.balances(store.accountTxns, { partyId: 'p1', projectId: 'b' }).net;
+  assert.equal(named, combined);
+  assert.equal(html.includes('بدون مشروع'), false);
+  assert.equal(html.includes('data-mustakhlas="1"'), false, html);
+});
+
+test('two projects with only one figured keep one combined card and no duplicate', () => {
+  g.AccountStatement = require('../public/accounts-statement.js');
+  installRealMoney();
+  weekScope();
+  store.parties = [{ id: 'p1', name: 'حسن' }];
+  store.projects = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+  store.agreements = [{ id: 'ag-b', partyId: 'p1', projectId: 'b', method: 'daily', description: 'x' }];
+  store.accountTxns = approved('m-a', 700000, 'a');
+  const html = statementPage();
+  const cards = splitCards(html, '<div class="card" data-st-card="1">');
+  assert.equal(html.includes('data-acproj="a"'), true, html);
+  assert.equal(html.includes('data-acproj="b"'), true, html);
+  assert.equal(cards.length, 1, html);
+  assert.equal(cards[0].includes('<span>المشروع</span><b>A</b>'), true, cards[0]);
+  assert.equal(cards[0].includes(owed(700000, true)), true, cards[0]);
+  assert.equal(html.includes('<span>المشروع</span><b>B</b>'), false, html);
+  assert.equal(html.includes('بدون مشروع'), false);
+});
+
+test('an orphan project id and an empty projectId stay in the combined card only', () => {
+  g.AccountStatement = require('../public/accounts-statement.js');
+  installRealMoney();
+  weekScope();
+  store.parties = [{ id: 'p1', name: 'حسن' }];
+  store.projects = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+  store.agreements = [];
+  store.accountTxns = [
+    ...approved('m-a', 700000, 'a'),
+    advanceRow('adv-b', 300000, 'b'),
+    ...approved('m-gone', 100000, 'gone'),
+    ...approved('m-empty', 50000, ''),
+  ];
+  const html = statementPage();
+  const cards = splitCards(html, '<div class="card" data-st-card="1">');
+  assert.equal(cards.length, 3, html);
+  assert.equal(cards[0].includes(owed(550000, true)), true, cards[0]);
+  assert.equal(cards[1].includes('<span>المشروع</span><b>A</b>'), true, cards[1]);
+  assert.equal(cards[2].includes('<span>المشروع</span><b>B</b>'), true, cards[2]);
+  const combined = Accounts.balances(store.accountTxns, { partyId: 'p1' }).net;
+  const named = Accounts.balances(store.accountTxns, { partyId: 'p1', projectId: 'a' }).net
+    + Accounts.balances(store.accountTxns, { partyId: 'p1', projectId: 'b' }).net;
+  assert.equal(combined, 550000);
+  assert.equal(named, 400000);
+  assert.notEqual(named, combined);
+  assert.equal(html.includes('data-acproj="gone"'), false);
+  assert.equal(html.includes('data-acproj=""'), false);
+  assert.equal(html.includes('بدون مشروع'), false);
+});
+
+test('one selected project chip filters the statement and does not add a second card', () => {
+  g.AccountStatement = require('../public/accounts-statement.js');
+  installRealMoney();
+  weekScope();
+  store.parties = [{ id: 'p1', name: 'حسن' }];
+  store.projects = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+  store.agreements = [];
+  store.accountTxns = [...approved('m-a', 700000, 'a'), advanceRow('adv-b', 300000, 'b')];
+  UI.onClick(/** @type {any} */ ({ id: '', disabled: false, dataset: { acproj: 'a' } }));
+  const html = statementPage();
+  const cards = splitCards(html, '<div class="card" data-st-card="1">');
+  assert.equal(html.includes('data-acscope="all"'), true, html);
+  assert.equal(html.includes('class="pill on" data-acproj="a"'), true, html);
+  assert.equal(cards.length, 1, html);
+  assert.equal(html.includes('<span>المشروع</span>'), false, html);
+  assert.equal(html.includes(owed(700000, true)), true, html);
+  assert.equal(html.includes(owed(300000, false)), false, html);
+  assert.equal(html.includes(owed(400000, true)), false, html);
+});
+
+test('a hostile project name is escaped on the statement chip and the project card', () => {
+  g.AccountStatement = require('../public/accounts-statement.js');
+  installRealMoney();
+  weekScope();
+  store.parties = [{ id: 'p1', name: 'حسن' }];
+  store.projects = [{ id: 'px', name: HOSTILE }, { id: 'b', name: 'B' }];
+  store.agreements = [];
+  store.accountTxns = [...approved('m-x', 700000, 'px'), advanceRow('adv-b', 300000, 'b')];
+  const html = statementPage();
+  assert.equal(html.includes('data-acproj="px">&lt;img src=x onerror=1&gt;'), true, html);
+  assert.equal(html.includes('<span>المشروع</span><b>&lt;img src=x onerror=1&gt;</b>'), true, html);
+  assert.equal(html.includes('<img'), false, html);
+});
+
+test('a custom range shows the same project chips and named cards, and hides the totals card', () => {
+  g.AccountStatement = require('../public/accounts-statement.js');
+  installRealMoney();
+  weekScope();
+  store.parties = [{ id: 'p1', name: 'حسن' }];
+  store.projects = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+  store.agreements = [];
+  store.accountTxns = [...approved('m-a', 700000, 'a'), advanceRow('adv-b', 300000, 'b')];
+  const fields = {
+    'statement-from': { id: 'statement-from', value: '', selectionStart: 0, focus() {}, setSelectionRange() {} },
+    'statement-to': { id: 'statement-to', value: '', selectionStart: 0, focus() {}, setSelectionRange() {} },
+  };
+  const prevDoc = g.document;
+  g.document = { querySelector: sel => fields[String(sel || '').replace(/^#/, '')] || null };
+  try {
+    UI.onClick(/** @type {any} */ ({ id: '', disabled: false, dataset: { acperiod: 'custom' } }));
+    UI.onInput(/** @type {any} */ ({ id: 'statement-from', value: '2026-11-01', selectionStart: 10 }));
+    UI.onInput(/** @type {any} */ ({ id: 'statement-to', value: '2026-11-30', selectionStart: 10 }));
+    const html = statementPage();
+    assert.equal(html.includes('data-acscope="all"'), true, html);
+    assert.equal(html.includes('data-acproj="a"'), true, html);
+    assert.equal(html.includes('data-acproj="b"'), true, html);
+    const cards = splitCards(html, '<div class="card" data-st-card="1">');
+    assert.equal(cards.length, 3, html);
+    assert.equal(cards[1].includes('<span>المشروع</span><b>A</b>'), true, cards[1]);
+    assert.equal(cards[2].includes('<span>المشروع</span><b>B</b>'), true, cards[2]);
+    assert.equal(html.includes('data-st-totals="1"'), false, html);
+    assert.equal(html.includes(owed(400000, true)), true, html);
   } finally {
     g.document = prevDoc;
     UI.onClick(/** @type {any} */ ({ id: '', disabled: false, dataset: { acperiod: 'week' } }));
