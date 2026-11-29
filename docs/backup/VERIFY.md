@@ -40,13 +40,10 @@ After the paste, and after `setupAfterPaste()` has printed «الإعداد خل
 Check all of these:
 
 1. `date` is today's date in Baghdad.
-2. `scriptVersion` is the value of the paste. For this file that is `bg-r1`.
+2. `scriptVersion` is `bg-r1+receipts-1`.
 3. `excluded` contains `receiptPhotos`.
 4. `counts` has no `receiptPhotos` key.
-5. `auth` is `ok` or `users-fallback`. `failed` does not block the books' backup. Run «أمر الإعداد» again and accept the permissions.
+5. `photoBackup` has `pending` and `cursorDate` only.
+6. `auth` is `ok` or `users-fallback`. `failed` does not block the books' backup. Run «أمر الإعداد» again and accept the permissions.
 
-## Receipt-photo go
-
-The receipt-photo go expects `scriptVersion` `bg-r1+receipts-1` exactly. `bg-r1` excludes `receiptPhotos` from the daily file. It does not back the photos up. Photos must not start while the live marker is only `bg-r1`.
-
-A second paste repeats this compare and the marker check with `bg-r1+receipts-1`.
+Photos must not start while the live marker is only `bg-r1`. That marker excludes `receiptPhotos` and does not copy the JPEGs. This paste is the one that adds the copy. A later paste repeats this compare and the marker check.

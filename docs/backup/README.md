@@ -2,7 +2,7 @@
 
 Ameer pastes `Code.gs` into his own Apps Script project. This folder does not deploy, and it does not push the script.
 
-`scriptVersion` is `bg-r1`, defined once in `Code.gs`.
+`scriptVersion` is `bg-r1+receipts-1`, defined once in `Code.gs`.
 
 ## Paste
 
@@ -22,13 +22,21 @@ The paste is not finished until that run has completed after the prompt was acce
 
 ## What the daily file covers
 
-The seed list is the 15 top-level collections at v88:
+The seed list is the 15 top-level collections at v88, plus `receiptMeta` and `receiptUsage`:
 
-`ledgerEntries`, `projects`, `users`, `projectFinance`, `subcontracts`, `subcontractTerms`, `subcontractAmendments`, `foremen`, `foremanMoves`, `parties`, `agreements`, `accountTxns`, `advanceCaps`, `statementApprovals`, `laborReviews`.
+`ledgerEntries`, `projects`, `users`, `projectFinance`, `subcontracts`, `subcontractTerms`, `subcontractAmendments`, `foremen`, `foremanMoves`, `parties`, `agreements`, `accountTxns`, `advanceCaps`, `statementApprovals`, `laborReviews`, `receiptMeta`, `receiptUsage`.
 
-`advanceCaps` stays on the daily file. `laborReviews` is also in the 6-hour incremental. `receiptPhotos` is excluded from discovery, the daily file, the incremental files, the diff, and every restore list. The sidecar `counts` has no `receiptPhotos` key.
+`advanceCaps` and `receiptUsage` stay on the daily file. `laborReviews` and `receiptMeta` are also in the 6-hour incremental. `receiptPhotos` is excluded from discovery, the daily file, the incremental files, the diff, and every restore list. The sidecar `counts` has no `receiptPhotos` key. No settings collection is seeded.
 
-This version does not copy receipt photos. The receipt-photo paste uses `scriptVersion` `bg-r1+receipts-1`. `bg-r1` keeps photos out of the daily file. It does not back them up.
+## Receipt photos
+
+At the end of a finished daily run, `photoBackup()` pages `receiptMeta` by `createdAtServer` and the document name, from `PHOTO_LAST_TS` with `>=`. A JPEG already at `AhlAlJazeera-Receipts/<projectId>/<entryId>.jpg` is left as it is. Otherwise the script reads `receiptPhotos/{id}` once and creates that file. The cursor moves only after a whole page is finished. Nothing under `AhlAlJazeera-Receipts` is trashed or deleted. Rotation still touches only `AhlAlJazeera-Backups`.
+
+The sidecar gains `photoBackup`, and that object has only `pending` and `cursorDate`. It has no ids and no bytes.
+
+`restorePhotos(target)` runs after the Auth phase. It writes only `receiptPhotos/{id}`, create-only, and only when the Drive JPEG exists and its size equals `meta.bytes`. Anything else is counted and skipped. The writer refuses the live project id.
+
+Photo reads go through the `photo` bucket. Copying stops for the day at the 40,000 read cap or at `photoBudgetPerDay` (150 MiB). The cursor stays where the last finished page left it. One mail goes out per day. A copy that is still more than 3 days behind also sends one mail per Baghdad day. Both mails carry counts only. The Arabic for those two mails is not chosen yet. See the pull request `[OPEN]` list. The eight messages below are unchanged.
 
 ## Live project
 
@@ -57,7 +65,7 @@ Rotation trashes copies with `setTrashed(true)`. Drive keeps a trashed file for 
 
 `dayTotalCapPerDay` counts this script's reads. Phones' own pulls are not in that counter. An owner's fresh sign-in costs about as many reads as the document count, and that cost is outside this counter. "Leaves 10,000 for the phones" is only the script's share of the 50,000 quota.
 
-When the daily full has already passed the cap, the 09:00 incremental stops. The 15:00 and 21:00 incrementals have already run, so the gap for new rows is about 12 hours. The daily full still runs. Above 35,000 script reads, one warning mail goes out.
+When the daily full has already passed the cap, the 09:00 incremental stops. The 15:00 and 21:00 incrementals have already run, so the gap for new rows is about 12 hours. The daily full still runs. Above 35,000 script reads, one warning mail goes out. Photo copies stop at the same day total, and also at 150 MiB of JPEG bytes in a quota day.
 
 ## Messages Ameer reads
 

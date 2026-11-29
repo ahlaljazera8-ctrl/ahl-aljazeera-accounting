@@ -4,7 +4,7 @@
  * owner's OAuth token (IAM-authorized, not Security Rules).
  *
  * Started from the box copy (sha256 b37feff8…, 289 lines). This file is the
- * backup-gaps r2.1 script at scriptVersion 'bg-r1'.
+ * receipt-photo backup. scriptVersion is bg-r1+receipts-1, defined once below.
  * Paste is a separate go. This file does not deploy anything.
  */
 var PROJECT_ID_RE = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
@@ -12,7 +12,7 @@ var PROJECT_ID_RE = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 var CONFIG = {
   projectId: 'ahl-aljazeera-accounting',
   databaseId: '(default)',
-  // v88 top-level collections. Later slices add their own names.
+  // v88 collections, plus the two receipt rows. The photo bytes stay excluded.
   collections: [
     'ledgerEntries',
     'projects',
@@ -29,9 +29,11 @@ var CONFIG = {
     'advanceCaps',
     'statementApprovals',
     'laborReviews',
+    'receiptMeta',
+    'receiptUsage',
   ],
   excludeCollections: ['receiptPhotos'],
-  // Append-only only. advanceCaps is mutable and stays in the daily full.
+  // Append-only only. advanceCaps and receiptUsage stay on the daily file.
   incrCollections: [
     'ledgerEntries',
     'foremanMoves',
@@ -43,6 +45,7 @@ var CONFIG = {
     'accountTxns',
     'statementApprovals',
     'laborReviews',
+    'receiptMeta',
   ],
   discoverCollections: true,
   includeSubcollections: false,
@@ -61,9 +64,11 @@ var CONFIG = {
   // Phones' own pulls are not in this counter.
   dayTotalCapPerDay: 40000,
   readWarnPerDay: 35000,
+  // Bytes copied into AhlAlJazeera-Receipts. 150 MiB/day is about 4.4 GiB/month.
+  photoBudgetPerDay: 150 * 1024 * 1024,
   restoreBatchSize: 100,
   restoreConfirmMaxAgeMs: 2 * 60 * 60 * 1000,
-  scriptVersion: 'bg-r1',
+  scriptVersion: 'bg-r1+receipts-1',
 };
 
 // Texts Ameer reads. English keys stay in Logger only.
@@ -89,6 +94,8 @@ var READS_KEY = 'READS_DAY';
 var CURSORS_KEY = 'INCR_CURSORS';
 var RESTORE_KEY = 'RESTORE_STATE';
 var MAIL_KEY = 'MAIL_ONCE';
+var PHOTO_CURSOR_KEY = 'PHOTO_LAST_TS';
+var RECEIPTS_FOLDER = 'AhlAlJazeera-Receipts';
 var SKIP_CODES = { 6: true, 9: true };
 
 function docsRoot_() {
@@ -458,8 +465,14 @@ function finishBackup_(folder, state, file, out) {
     mailOnce_('roster', 'baghdad', MSG.rosterFailed);
     auth = 'failed';
   }
+  var photo = { pending: 0, cursorDate: null };
   try {
-    var side = writeSidecar_(folder, state, out.createdAt, auth);
+    photo = photoBackup();
+  } catch (ePhoto) {
+    Logger.log('[photo backup failed] ' + String((ePhoto && ePhoto.stack) || ePhoto));
+  }
+  try {
+    var side = writeSidecar_(folder, state, out.createdAt, auth, photo);
     file.setDescription(side.text);
   } catch (e2) {
     Logger.log('[sidecar failed] ' + String((e2 && e2.stack) || e2));
@@ -515,7 +528,144 @@ function assemble_(folder, state) {
   return { file: file, out: out };
 }
 
-function writeSidecar_(folder, state, createdAt, auth) {
+function fieldString_(field) {
+  return field && field.stringValue ? String(field.stringValue) : '';
+}
+
+function fieldInt_(field) {
+  if (!field || field.integerValue == null || field.integerValue === '') return 0;
+  var n = Number(field.integerValue);
+  return isFinite(n) ? n : 0;
+}
+
+function entryIdOf_(doc) {
+  var parts = relOf_(doc.name).split('/');
+  return parts[parts.length - 1];
+}
+
+function photoBytesUsed_() {
+  var day = loadReads_();
+  if (day.photoBytesDay !== quotaDay_()) return 0;
+  return day.photoBytes || 0;
+}
+
+function addPhotoBytes_(n) {
+  var day = loadReads_();
+  var today = quotaDay_();
+  if (day.photoBytesDay !== today) {
+    day.photoBytes = 0;
+    day.photoBytesDay = today;
+  }
+  day.photoBytes = (day.photoBytes || 0) + n;
+  saveReads_(day);
+}
+
+function receiptsRoot_(create) {
+  var it = DriveApp.getFoldersByName(RECEIPTS_FOLDER);
+  if (it.hasNext()) return it.next();
+  if (!create) return null;
+  return DriveApp.createFolder(RECEIPTS_FOLDER);
+}
+
+function findJpeg_(root, projectId, entryId) {
+  if (!root || !projectId || !entryId) return null;
+  if (projectId.indexOf('/') >= 0 || entryId.indexOf('/') >= 0) return null;
+  var folders = root.getFoldersByName(projectId);
+  if (!folders.hasNext()) return null;
+  var files = folders.next().getFilesByName(entryId + '.jpg');
+  return files.hasNext() ? files.next() : null;
+}
+
+function writeJpeg_(projectId, entryId, bytes) {
+  var root = receiptsRoot_(true);
+  var folders = root.getFoldersByName(projectId);
+  var folder = folders.hasNext() ? folders.next() : root.createFolder(projectId);
+  folder.createFile(Utilities.newBlob(bytes, 'image/jpeg', entryId + '.jpg'));
+}
+
+function readPhotoDoc_(id) {
+  var url = docsRoot_() + '/receiptPhotos/' + encodeURIComponent(id);
+  var res = fetchAny_(url, 'get');
+  countReads_('photo', 1);
+  if (res.code === 404) return null;
+  if (res.code !== 200) throw new Error('HTTP ' + res.code + ' ' + url);
+  return res.json;
+}
+
+function baghdadDayOf_(iso) {
+  return Utilities.formatDate(new Date(iso), CONFIG.timeZone, 'yyyy-MM-dd');
+}
+
+function photoCursorDate_() {
+  var saved = PropertiesService.getScriptProperties().getProperty(PHOTO_CURSOR_KEY);
+  if (!saved) return null;
+  return baghdadDayOf_(saved);
+}
+
+function savePhotoCursor_(ts) {
+  if (!ts) return;
+  PropertiesService.getScriptProperties().setProperty(PHOTO_CURSOR_KEY, ts);
+}
+
+// Copies JPEGs into AhlAlJazeera-Receipts. That folder is not the backup folder,
+// so rotate_ never lists it. The cursor moves only after a page is finished.
+function photoBackup() {
+  var props = PropertiesService.getScriptProperties();
+  var cursor = props.getProperty(PHOTO_CURSOR_KEY) || null;
+  var startAfter = null;
+  var pending = 0;
+  var stopped = false;
+  var lagIso = null;
+  var guard = 0;
+  while (guard++ < 10000) {
+    if (!budgetAllows_('photo', CONFIG.pageSize)) {
+      stopped = true;
+      break;
+    }
+    var page = queryPage_('receiptMeta', cursor, cursor ? 'GREATER_THAN_OR_EQUAL' : null, startAfter, 'photo');
+    if (!page.length) break;
+    var index = 0;
+    for (; index < page.length; index++) {
+      var meta = page[index];
+      var id = entryIdOf_(meta);
+      var projectId = fieldString_(meta.fields && meta.fields.projectId);
+      var size = fieldInt_(meta.fields && meta.fields.bytes);
+      if (findJpeg_(receiptsRoot_(false), projectId, id)) continue;
+      if (size <= 0 || projectId.indexOf('/') >= 0 || id.indexOf('/') >= 0) continue;
+      if (photoBytesUsed_() + size > CONFIG.photoBudgetPerDay || !budgetAllows_('photo', 1)) {
+        stopped = true;
+        lagIso = tsOf_(meta);
+        pending += page.length - index;
+        break;
+      }
+      var photo = readPhotoDoc_(id);
+      var encoded = photo && photo.fields && photo.fields.data && photo.fields.data.bytesValue;
+      if (!encoded) continue;
+      var raw = Utilities.base64Decode(encoded);
+      writeJpeg_(projectId, id, raw);
+      addPhotoBytes_(raw.length || size);
+    }
+    if (stopped) break;
+    var last = page[page.length - 1];
+    var lastTs = tsOf_(last);
+    var lastName = last.name;
+    savePhotoCursor_(lastTs);
+    if (page.length < CONFIG.pageSize) break;
+    if (lastTs === cursor && lastName === startAfter) break;
+    cursor = lastTs;
+    startAfter = lastName;
+  }
+  if (stopped) mailOnce_('photo-budget', 'quota', 'pending=' + pending);
+  if (stopped && lagIso) {
+    var behind = daysBetween_(baghdadDayOf_(lagIso), today_());
+    if (behind > 3) mailOnce_('photo-lag', 'baghdad', 'pending=' + pending + ' days=' + behind);
+  }
+  return { pending: pending, cursorDate: photoCursorDate_() };
+}
+
+function writeSidecar_(folder, state, createdAt, auth, photoBackup) {
+  var pending = photoBackup && typeof photoBackup.pending === 'number' ? photoBackup.pending : 0;
+  var cursorDate = photoBackup && photoBackup.cursorDate ? photoBackup.cursorDate : null;
   var meta = {
     format: 'backup-meta-v1',
     scriptVersion: CONFIG.scriptVersion,
@@ -524,6 +674,7 @@ function writeSidecar_(folder, state, createdAt, auth) {
     createdAt: createdAt,
     counts: countsForFile_(state.counts),
     auth: auth,
+    photoBackup: { pending: pending, cursorDate: cursorDate },
   };
   var text = JSON.stringify(meta);
   var name = 'backup-' + state.date + '.meta.json';
@@ -808,7 +959,7 @@ function startCursor_(coll, map) {
   return null;
 }
 
-function queryPage_(coll, cursor, op, startAfterName) {
+function queryPage_(coll, cursor, op, startAfterName, bucket) {
   var q = {
     structuredQuery: {
       from: [{ collectionId: coll }],
@@ -841,7 +992,7 @@ function queryPage_(coll, cursor, op, startAfterName) {
       if (row && row.document) docs.push(row.document);
     });
   }
-  countReads_('incr', docs.length);
+  countReads_(bucket || 'incr', docs.length);
   return docs;
 }
 
@@ -1403,7 +1554,8 @@ function restoreLoop_(ct, state) {
       if (ait.hasNext()) roster = JSON.parse(ait.next().getBlob().getDataAsString());
       var users = (roster && roster.users) || [];
       if (state.authNextIndex >= users.length) {
-        state.phase = 'done';
+        state.phase = 'photos';
+        state.photoNextIndex = 0;
         saveRestoreState_(state);
         continue;
       }
@@ -1415,6 +1567,37 @@ function restoreLoop_(ct, state) {
       state.conflicts += aresult.conflicts;
       state.created += aresult.created;
       state.authNextIndex = ustart + uslice.length;
+      saveRestoreState_(state);
+      continue;
+    }
+    if (state.phase === 'photos') {
+      refuseLiveWrite_(ct);
+      if (state.collections && state.collections.indexOf('receiptPhotos') < 0) {
+        state.phase = 'done';
+        saveRestoreState_(state);
+        continue;
+      }
+      if (state.photoNextIndex == null) state.photoNextIndex = 0;
+      if (!backup) backup = loadBackupByName_(state.fileName);
+      var planned = planPhotoWrites_(metaDocs_(backup));
+      state.photosSkipped = planned.skipped;
+      if (state.photoNextIndex >= planned.writes.length) {
+        state.phase = 'done';
+        saveRestoreState_(state);
+        continue;
+      }
+      var pstart = state.photoNextIndex;
+      var pslice = planned.writes.slice(pstart, pstart + CONFIG.restoreBatchSize);
+      saveRestoreState_(state);
+      var presult = batchWrite_(ct, pslice);
+      if (presult.errorCount) {
+        state.errorCount += presult.errorCount;
+        saveRestoreState_(state);
+        throw new Error('restore stopped');
+      }
+      state.created += presult.created;
+      state.skipped += presult.skipped;
+      state.photoNextIndex = pstart + pslice.length;
       saveRestoreState_(state);
       continue;
     }
@@ -1437,6 +1620,8 @@ function newRestoreState_(fileName, data, ct, mode, collections, confirm) {
     incrIndex: 0,
     incrNextIndex: 0,
     authNextIndex: 0,
+    photoNextIndex: 0,
+    photosSkipped: 0,
     created: 0,
     skipped: 0,
     overwritten: 0,
@@ -1444,6 +1629,78 @@ function newRestoreState_(fileName, data, ct, mode, collections, confirm) {
     errorCount: 0,
     startedAt: new Date().toISOString(),
   };
+}
+
+function metaDocs_(data) {
+  var out = [];
+  ((data && data.documents) || []).forEach(function (d) {
+    if (topOfName_(d.name) === 'receiptMeta') out.push(d);
+  });
+  return out;
+}
+
+function planPhotoWrites_(metas) {
+  var root = receiptsRoot_(false);
+  var writes = [];
+  var skipped = 0;
+  (metas || []).forEach(function (meta) {
+    var id = entryIdOf_(meta);
+    var projectId = fieldString_(meta.fields && meta.fields.projectId);
+    var expect = fieldInt_(meta.fields && meta.fields.bytes);
+    var file = findJpeg_(root, projectId, id);
+    if (!file || file.getSize() !== expect || expect <= 0) {
+      skipped++;
+      return;
+    }
+    var raw = file.getBlob().getBytes();
+    if (!raw || raw.length !== expect) {
+      skipped++;
+      return;
+    }
+    var copied = {
+      entryId: { stringValue: id },
+      projectId: { stringValue: projectId },
+      createdBy: (meta.fields && meta.fields.createdBy) || { stringValue: '' },
+      entryCreatedBy: (meta.fields && meta.fields.entryCreatedBy) || { stringValue: '' },
+      data: { bytesValue: Utilities.base64Encode(raw) },
+    };
+    writes.push({
+      doc: { name: String(meta.name).replace('/receiptMeta/', '/receiptPhotos/'), fields: copied },
+      exists: false,
+    });
+  });
+  return { writes: writes, skipped: skipped };
+}
+
+function writeReceiptPhotos_(ct, metas) {
+  refuseLiveWrite_(ct);
+  var planned = planPhotoWrites_(metas);
+  var created = 0;
+  var skipped = planned.skipped;
+  var errorCount = 0;
+  var size = CONFIG.restoreBatchSize;
+  for (var i = 0; i < planned.writes.length; i += size) {
+    var slice = planned.writes.slice(i, i + size);
+    var result = batchWrite_(ct, slice);
+    created += result.created;
+    skipped += result.skipped;
+    errorCount += result.errorCount;
+    if (result.errorCount) break;
+  }
+  return { created: created, skipped: skipped, errorCount: errorCount };
+}
+
+function restorePhotos(target, fileName) {
+  return withScriptLock_(
+    function () {
+      throw new Error(MSG.busy);
+    },
+    function () {
+      var ct = checkedTarget_(target);
+      var data = fileName ? loadBackupByName_(fileName) : latestBackupOut_();
+      return writeReceiptPhotos_(ct, metaDocs_(data));
+    },
+  );
 }
 
 function restoreFromBackup(fileName, targetProjectId, options) {
