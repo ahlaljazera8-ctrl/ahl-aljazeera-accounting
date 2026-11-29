@@ -358,3 +358,17 @@ Statuses above stay as they are. This file does not say the app is pstack-compli
 | `architect`                                  | Backup-gaps plan r2.1 sha256 `fb52aa9897b19863667754768b040efc52d6b85161bc5d9eda645076df8a5385`, Architect CONFIRMED. Receipt-photo plan r3 sha `006618b2…1479`, Architect CONFIRMED.                              |
 | `feature`                                    | `docs/backup/Code.gs` is the backup script, with the `receiptPhotos` exclusion, the sidecar, and the 15-collection seed. Proof is `tests/backup-script.test.js`.                                                   |
 | `opening-a-pr`                               | One draft pull request against `main`. It waits for Ameer. It does not merge and it does not deploy.                                                                                                               |
+
+## Receipt photo backup (receipt-photo S1b)
+
+Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». There is no `public/` change, so there is no service-worker bump. `firestore.rules` is not edited. Nothing is deployed and nothing is pasted. `scriptVersion` in `docs/backup/Code.gs` is `bg-r1+receipts-1`. The emulator restore drill is not in this slice. Do not merge. Do not deploy.
+
+| Skill                                  | This pull request                                                                                                                            |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `principle-make-operations-idempotent` | T-P1 and T-P2. A second `photoBackup()` does not write a second JPEG, and a tied timestamp is copied across a page boundary.                 |
+| `principle-boundary-discipline`        | T-P4. `restorePhotos` and `writeReceiptPhotos_` refuse the live project id. The photo writer calls `refuseLiveWrite_`.                       |
+| `principle-prove-it-works`             | T-P1 through T-P4 load `docs/backup/Code.gs`. The emulator restore drill is not in this slice.                                               |
+| `principle-sequence-verifiable-units`  | Restore phases are full, then incremental files, then the Auth roster, then photos, then done.                                               |
+| `principle-subtract-before-you-add`    | `receiptPhotos` stays out of the daily file, the incremental file, the diff, and the ordinary restore list. No settings collection is added. |
+| `feature`                              | `photoBackup` and `restorePhotos` in `docs/backup/Code.gs`. The seed list is 17. Proof is `tests/backup-script.test.js`.                     |
+| `opening-a-pr`                         | One draft pull request against `main`. It waits for Ameer. It does not merge and it does not deploy.                                         |

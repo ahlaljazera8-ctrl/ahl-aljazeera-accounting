@@ -71,7 +71,7 @@ jobs:
           pass=$(grep -E '[[:space:]]pass [0-9]+$' "$RUNNER_TEMP/unit.txt" | tail -1 | grep -oE '[0-9]+$' || true)
           fail=$(grep -E '[[:space:]]fail [0-9]+$' "$RUNNER_TEMP/unit.txt" | tail -1 | grep -oE '[0-9]+$' || true)
           echo "unit tests: ${pass:-missing} pass, ${fail:-missing} fail"
-          if [[ "$status" -ne 0 || -z "$pass" || -z "$fail" || "$fail" != "0" || "$pass" -lt 53 ]]; then
+          if [[ "$status" -ne 0 || -z "$pass" || -z "$fail" || "$fail" != "0" || "$pass" -lt 62 ]]; then
             exit 1
           fi
 

@@ -10,8 +10,9 @@ const SEED = [
   'ledgerEntries', 'projects', 'users', 'projectFinance', 'subcontracts',
   'subcontractTerms', 'subcontractAmendments', 'foremen', 'foremanMoves',
   'parties', 'agreements', 'accountTxns', 'advanceCaps', 'statementApprovals',
-  'laborReviews',
+  'laborReviews', 'receiptMeta', 'receiptUsage',
 ];
+const MARKER = 'bg-r1+receipts-1';
 
 function str(value) { return { stringValue: value }; }
 function num(value) { return { integerValue: String(value) }; }
@@ -70,7 +71,7 @@ test('loaded Code.gs is the file on disk and names no emulator host', () => {
   assert.equal(h.hash, sha256(disk));
   assert.equal(sha256(Buffer.from(h.source)), sha256(disk));
   assert.equal(/localhost|127\.0\.0\.1|:8080|:9099/.test(h.source), false);
-  assert.equal(h.ctx.CONFIG.scriptVersion, 'bg-r1');
+  assert.equal(h.ctx.CONFIG.scriptVersion, MARKER);
   assert.deepEqual(Array.from(h.ctx.CONFIG.excludeCollections), ['receiptPhotos']);
   assert.equal(h.ctx.MSG.folderShared, 'مجلد النسخ الاحتياطي صاير مشارك ويا ناس ثانيين، فما حفظنا قائمة حسابات الدخول. رجّع المجلد خاص بيك بس.');
   assert.equal(h.ctx.MSG.budgetStop, 'النسخة الإضافية اللي كل 6 ساعات وقفت اليوم لأن القراءات وصلت الحد. النسخة اليومية شغالة وما ضاع شي، ترجع تكمل وحدها.');
@@ -81,6 +82,8 @@ test('loaded Code.gs is the file on disk and names no emulator host', () => {
   assert.equal(h.ctx.MSG.busy, 'أكو شغلة نسخ ثانية شغالة هسه، جرّب بعد شوية.');
   assert.equal(h.ctx.MSG.rosterFailed, 'النسخة اليومية انحفظت، بس قائمة حسابات الدخول ما انحفظت. شغّل أمر الإعداد مرة وحدة ووافق على الصلاحيات.');
   assert.equal(h.ctx.MSG.setupDone, 'الإعداد خلص.');
+  assert.equal(h.ctx.MSG.photoBudget(1), 'صور فواتير بانتظار النسخ: 1');
+  assert.equal(h.ctx.MSG.photoLag(1, 15), 'صور فواتير بانتظار النسخ: 1 — متأخر منذ 15 أيام');
 });
 
 test('T-R1 create-only resume counts a resent batch as already existed', () => {
@@ -451,7 +454,7 @@ test('T-R8 auth rows drop hash and salt, and a 403 uses the users documents', ()
   assert.equal(Object.prototype.hasOwnProperty.call(roster.users[0], 'passwordHash'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(roster.users[0], 'salt'), false);
   assert.deepEqual(roster.users[0].providerIds, ['password']);
-  assert.equal(roster.scriptVersion, 'bg-r1');
+  assert.equal(roster.scriptVersion, MARKER);
 
   const fallback = createHarness();
   fallback.hooks.authHttp = 403;
@@ -508,7 +511,7 @@ test('T-R11 receiptPhotos is excluded from backup, incr, diff, and restore', () 
   assert.equal(h.fetches.some(item => item.url.indexOf('receiptPhotos') >= 0), false);
   const gz = filesNamed(h, 'backup-2026-11-16.json.gz')[0];
   const backup = readFile(h, gz);
-  assert.equal(backup.scriptVersion, 'bg-r1');
+  assert.equal(backup.scriptVersion, MARKER);
   assert.deepEqual(backup.excluded, ['receiptPhotos']);
   assert.equal(Object.prototype.hasOwnProperty.call(backup.counts, 'receiptPhotos'), false);
   assert.equal(backup.counts.notes, 1);
@@ -517,19 +520,21 @@ test('T-R11 receiptPhotos is excluded from backup, incr, diff, and restore', () 
   const side = readFile(h, sideFile);
   assert.equal(gz.getDescription(), sideFile.getBlob().getDataAsString());
   assert.equal(side.format, 'backup-meta-v1');
-  assert.equal(side.scriptVersion, 'bg-r1');
+  assert.equal(side.scriptVersion, MARKER);
   assert.equal(side.date, '2026-11-16');
   assert.deepEqual(side.excluded, ['receiptPhotos']);
   assert.equal(Object.prototype.hasOwnProperty.call(side.counts, 'receiptPhotos'), false);
-  assert.equal(Object.prototype.hasOwnProperty.call(side, 'photoBackup'), false);
+  assert.deepEqual(Object.keys(side.photoBackup).sort(), ['cursorDate', 'pending']);
+  assert.equal(side.photoBackup.pending, 0);
+  assert.equal(side.photoBackup.cursorDate, null);
   const roster = readFile(h, filesNamed(h, 'auth-')[0]);
-  assert.equal(roster.scriptVersion, 'bg-r1');
+  assert.equal(roster.scriptVersion, MARKER);
   assert.deepEqual(roster.excluded, ['receiptPhotos']);
   h.clock.ms += 1000;
   h.ctx.incrementalBackup();
   const incr = incrBodies(h);
   assert.equal(incr.length, 1);
-  assert.equal(incr[0].scriptVersion, 'bg-r1');
+  assert.equal(incr[0].scriptVersion, MARKER);
   assert.deepEqual(incr[0].excluded, ['receiptPhotos']);
   assert.equal(idsIn(incr).indexOf('r1'), -1);
 
@@ -552,29 +557,38 @@ test('T-R11 receiptPhotos is excluded from backup, incr, diff, and restore', () 
   assert.equal(diffHost.fetches.some(item => item.url.indexOf('receiptPhotos') >= 0), false);
 });
 
-test('T-R12 the daily file counts the 15 v88 collections and laborReviews is incremental', () => {
+test('T-R12 the daily file counts the 17 collections and receiptMeta is incremental', () => {
   const h = createHarness();
   h.put(LIVE, 'projects', 'p1', { name: str('P') });
   h.put(LIVE, 'advanceCaps', 'c1', { cap: num(1) });
   h.put(LIVE, 'laborReviews', 'r1', { createdAtServer: ts('2026-11-08T00:00:00.000Z') });
+  h.put(LIVE, 'receiptMeta', 'm1', { projectId: str('p1'), bytes: num(4), createdAtServer: ts('2026-11-08T00:00:00.000Z') });
+  h.put(LIVE, 'receiptUsage', 'total', { bytes: num(4), count: num(1), lastEntryId: str('m1'), createdAtServer: ts('2026-11-08T00:00:00.000Z') });
+  h.put(LIVE, 'receiptPhotos', 'm1', { data: { bytesValue: Buffer.from('jpeg').toString('base64') } });
   h.ctx.dailyBackup();
   const counts = readFile(h, filesNamed(h, 'backup-2026-11-16.json.gz')[0]).counts;
   assert.deepEqual(Object.keys(counts).sort(), SEED.slice().sort());
   SEED.forEach(name => {
-    const expected = name === 'projects' || name === 'advanceCaps' || name === 'laborReviews' ? 1 : 0;
-    assert.equal(counts[name], expected);
+    const present = name === 'projects' || name === 'advanceCaps' || name === 'laborReviews' || name === 'receiptMeta' || name === 'receiptUsage';
+    assert.equal(counts[name], present ? 1 : 0);
   });
-  ['receiptSettings', 'receiptMeta', 'receiptUsage', 'receiptPhotos'].forEach(name => {
+  ['receiptSettings', 'receiptPhotos'].forEach(name => {
     assert.equal(Object.prototype.hasOwnProperty.call(counts, name), false);
   });
+  const backupDocs = readFile(h, filesNamed(h, 'backup-2026-11-16.json.gz')[0]).documents;
+  assert.equal(backupDocs.some(item => item.name.indexOf('receiptPhotos') >= 0), false);
   h.clock.ms += 1000;
   h.ctx.incrementalBackup();
   const body = incrBodies(h)[0];
   const ids = idsIn([body]);
   assert.ok(ids.indexOf('r1') >= 0);
+  assert.ok(ids.indexOf('m1') >= 0);
   assert.equal(ids.indexOf('c1'), -1);
+  assert.equal(ids.indexOf('total'), -1);
   assert.equal(Object.prototype.hasOwnProperty.call(body.counts, 'advanceCaps'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(body.counts, 'receiptUsage'), false);
   assert.equal(body.counts.laborReviews, 1);
+  assert.equal(body.counts.receiptMeta, 1);
 });
 
 test('T-R13 restore state stays under 8000 bytes and an oversize state is refused', () => {
@@ -642,7 +656,7 @@ test('T-R15 setupAfterPaste installs one daily trigger and one 6-hour trigger', 
   const done = h.ctx.setupAfterPaste();
   assert.equal(done, h.ctx.MSG.setupDone);
   assert.ok(h.logs.some(line => line === h.ctx.MSG.setupDone));
-  assert.ok(h.logs.some(line => line === 'bg-r1'));
+  assert.ok(h.logs.some(line => line === MARKER));
   assert.equal(h.files.length, before);
   assert.equal(h.fetches.some(item => item.url.indexOf(':batchWrite') >= 0 || item.url.indexOf('batchCreate') >= 0), false);
   const probe = h.fetches.filter(item => item.url.indexOf('batchGet') >= 0);
@@ -706,16 +720,15 @@ test('T-R17 a failed roster still writes the sidecar, and the date is Baghdad', 
   assert.equal(later.side.auth, 'failed');
 });
 
-test('T-R18 the script has no password field and no later-slice names', () => {
+test('T-R18 the script has no password field and no settings collection', () => {
   const h = createHarness();
   assert.equal(h.source.indexOf('accounts:update') >= 0, false);
   assert.equal(h.source.indexOf('receiptSettings') >= 0, false);
-  assert.equal(h.source.indexOf('receiptMeta') >= 0, false);
-  assert.equal(h.source.indexOf('receiptUsage') >= 0, false);
-  assert.equal(h.source.indexOf('photoBackup') >= 0, false);
-  assert.equal(h.source.indexOf('restorePhotos') >= 0, false);
-  assert.equal(h.source.indexOf('bg-r1+receipts') >= 0, false);
-  assert.equal(h.source.match(/scriptVersion:\s*'bg-r1'/g).length, 1);
+  assert.equal(h.source.indexOf('receiptMeta') >= 0, true);
+  assert.equal(h.source.indexOf('receiptUsage') >= 0, true);
+  assert.equal(h.source.indexOf('photoBackup') >= 0, true);
+  assert.equal(h.source.indexOf('restorePhotos') >= 0, true);
+  assert.equal(h.source.match(/scriptVersion:\s*'bg-r1\+receipts-1'/g).length, 1);
   assert.equal(/['"]password['"]\s*:/.test(h.source), false);
   assert.equal(/['"]rawPassword['"]\s*:/.test(h.source), false);
   h.put(LIVE, 'projects', 'p1', { name: str('P') });
@@ -730,4 +743,277 @@ test('T-R18 the script has no password field and no later-slice names', () => {
   });
   h.fetches.forEach(item => bag.push(item.body));
   bag.forEach(value => assert.equal(badKey(value, new Set()), false));
+});
+
+function putPhoto(h, id, projectId, text, iso) {
+  const raw = Buffer.from(text);
+  h.put(LIVE, 'receiptMeta', id, {
+    entryId: str(id), projectId: str(projectId), entryCreatedBy: str('owner'), createdBy: str('owner'),
+    mime: str('image/jpeg'), bytes: num(raw.length), createdAtServer: ts(iso),
+  });
+  h.put(LIVE, 'receiptPhotos', id, {
+    entryId: str(id), projectId: str(projectId), createdBy: str('owner'), entryCreatedBy: str('owner'),
+    data: { bytesValue: raw.toString('base64') },
+  });
+  return raw;
+}
+function jpegNames(h) {
+  return h.files.filter(file => !file.trashed && /\.jpg$/.test(file.getName())).map(file => file.getName()).sort();
+}
+function receiptTrash(h) {
+  return h.driveOps.filter(op => (op.op === 'setTrashed' || op.op === 'trash') && op.root === 'AhlAlJazeera-Receipts');
+}
+
+test('T-P1 photoBackup copies a JPEG once and never trashes the receipts folder', () => {
+  const empty = createHarness();
+  const summary = empty.ctx.photoBackup();
+  assert.equal(summary.pending, 0);
+  assert.equal(summary.cursorDate, null);
+  assert.equal(empty.emails.length, 0);
+  assert.deepEqual(jpegNames(empty), []);
+
+  const h = createHarness();
+  const raw = putPhoto(h, 'e1', 'p1', 'jpeg-one', '2026-11-16T08:00:00.000Z');
+  const root = h.ctx.DriveApp.createFolder('AhlAlJazeera-Receipts');
+  root.createFolder('p1').createFile(h.ctx.Utilities.newBlob(Buffer.from('keep-me'), 'image/jpeg', 'keep.jpg'));
+  h.ctx.photoBackup();
+  assert.deepEqual(jpegNames(h), ['e1.jpg', 'keep.jpg']);
+  assert.equal(h.files.find(file => file.getName() === 'e1.jpg').getSize(), raw.length);
+  assert.equal(h.files.find(file => file.getName() === 'keep.jpg').trashed, false);
+  assert.equal(receiptTrash(h).length, 0);
+  assert.equal(h.fetches.filter(item => item.url.indexOf('/receiptPhotos/') >= 0).length, 1);
+  zeroFetches(h);
+  h.ctx.photoBackup();
+  assert.deepEqual(jpegNames(h), ['e1.jpg', 'keep.jpg']);
+  assert.equal(h.fetches.filter(item => item.url.indexOf('/receiptPhotos/') >= 0).length, 0);
+  assert.equal(h.props.PHOTO_LAST_TS, '2026-11-16T08:00:00.000Z');
+  h.ctx.rotate_(h.ctx.getFolder_());
+  assert.equal(h.files.find(file => file.getName() === 'keep.jpg').trashed, false);
+  assert.equal(h.files.find(file => file.getName() === 'e1.jpg').trashed, false);
+  assert.equal(receiptTrash(h).length, 0);
+});
+
+test('T-P2 photoBackup copies one timestamp across pages', () => {
+  const h = createHarness();
+  h.ctx.CONFIG.pageSize = 2;
+  const same = '2026-11-10T00:00:00.000Z';
+  putPhoto(h, 'a', 'p1', 'aa', same);
+  putPhoto(h, 'b', 'p1', 'bbb', same);
+  putPhoto(h, 'c', 'p1', 'cccc', same);
+  h.ctx.photoBackup();
+  assert.deepEqual(jpegNames(h), ['a.jpg', 'b.jpg', 'c.jpg']);
+  assert.equal(h.props.PHOTO_LAST_TS, same);
+  assert.equal(h.fetches.filter(item => item.url.indexOf('/receiptPhotos/') >= 0).length, 3);
+  assert.equal(receiptTrash(h).length, 0);
+  zeroFetches(h);
+  h.ctx.photoBackup();
+  assert.deepEqual(jpegNames(h), ['a.jpg', 'b.jpg', 'c.jpg']);
+  assert.equal(h.fetches.filter(item => item.url.indexOf('/receiptPhotos/') >= 0).length, 0);
+  assert.equal(receiptTrash(h).length, 0);
+});
+
+test('T-P3 a photo budget stop keeps the cursor and mails counts once', () => {
+  const h = createHarness();
+  h.ctx.CONFIG.pageSize = 10;
+  const first = putPhoto(h, 'e1', 'p1', '12345', '2026-11-16T01:00:00.000Z');
+  putPhoto(h, 'e2', 'p1', '67890', '2026-11-16T02:00:00.000Z');
+  h.ctx.CONFIG.photoBudgetPerDay = first.length;
+  h.ctx.photoBackup();
+  assert.deepEqual(jpegNames(h), ['e1.jpg']);
+  assert.equal(h.props.PHOTO_LAST_TS, undefined);
+  assert.equal(h.emails.length, 1);
+  assert.equal(h.emails[0].subject, 'صور فواتير بانتظار النسخ: 1');
+  assert.equal(h.emails[0].body, 'صور فواتير بانتظار النسخ: 1');
+  assert.equal(h.emails[0].subject, h.emails[0].body);
+  assert.equal(h.emails[0].body.indexOf('p1'), -1);
+  h.ctx.photoBackup();
+  assert.equal(h.emails.length, 1);
+  assert.deepEqual(jpegNames(h), ['e1.jpg']);
+  h.ctx.CONFIG.photoBudgetPerDay = 150 * 1024 * 1024;
+  h.ctx.photoBackup();
+  assert.deepEqual(jpegNames(h), ['e1.jpg', 'e2.jpg']);
+  assert.equal(h.props.PHOTO_LAST_TS, '2026-11-16T02:00:00.000Z');
+  assert.equal(receiptTrash(h).length, 0);
+
+  const lag = createHarness();
+  lag.ctx.CONFIG.photoBudgetPerDay = 0;
+  putPhoto(lag, 'old', 'proj-lag', 'abcdef', '2026-11-01T00:00:00.000Z');
+  lag.ctx.photoBackup();
+  assert.deepEqual(jpegNames(lag), []);
+  assert.equal(lag.props.PHOTO_LAST_TS, undefined);
+  const budgetMail = 'صور فواتير بانتظار النسخ: 1';
+  const lagMail = 'صور فواتير بانتظار النسخ: 1 — متأخر منذ 15 أيام';
+  assert.deepEqual(lag.emails.map(mail => mail.subject).sort(), [budgetMail, lagMail].sort());
+  assert.deepEqual(lag.emails.map(mail => mail.body).sort(), [budgetMail, lagMail].sort());
+  lag.emails.forEach(mail => {
+    assert.equal(mail.subject, mail.body);
+    assert.equal(mail.body.indexOf('pending='), -1);
+    assert.equal(mail.body.indexOf('days='), -1);
+    assert.equal(mail.body.indexOf('proj-lag'), -1);
+    assert.equal(mail.body.indexOf('old'), -1);
+  });
+  lag.ctx.photoBackup();
+  assert.equal(lag.emails.length, 2);
+});
+
+test('T-P4 restorePhotos refuses the live id and writes only a matching JPEG', () => {
+  const live = createHarness();
+  assert.throws(() => live.ctx.restorePhotos(LIVE), /live target refused/);
+  assert.equal(live.writeLog.length, 0);
+  assert.equal(live.fetches.length, 0);
+  const frozen = Object.freeze({ id: LIVE, checked: true });
+  assert.throws(() => live.ctx.writeReceiptPhotos_(frozen, []), /live target refused/);
+  assert.equal(live.writeLog.length, 0);
+
+  const h = createHarness();
+  const good = Buffer.from('good-jpeg');
+  const wrong = Buffer.from('nope');
+  function meta(id, projectId, bytes, iso) {
+    return doc('receiptMeta', id, {
+      entryId: str(id), projectId: str(projectId), entryCreatedBy: str('owner'), createdBy: str('owner'),
+      mime: str('image/jpeg'), bytes: num(bytes), createdAtServer: ts(iso),
+    });
+  }
+  const metas = [
+    meta('good', 'p1', good.length, '2026-11-16T01:00:00.000Z'),
+    meta('bad', 'p1', 50, '2026-11-16T02:00:00.000Z'),
+    meta('gone', 'p1', 4, '2026-11-16T03:00:00.000Z'),
+  ];
+  plant(h, 'backup-2026-11-16.json', {
+    format: 'firestore-rest-v1', date: '2026-11-16', createdAt: '2026-11-16T12:00:00.000Z',
+    documents: metas.concat([doc('projects', 'p1', { name: str('P') })]),
+  });
+  const root = h.ctx.DriveApp.createFolder('AhlAlJazeera-Receipts');
+  const project = root.createFolder('p1');
+  project.createFile(h.ctx.Utilities.newBlob(good, 'image/jpeg', 'good.jpg'));
+  project.createFile(h.ctx.Utilities.newBlob(wrong, 'image/jpeg', 'bad.jpg'));
+  const result = h.ctx.restorePhotos(DRILL);
+  assert.equal(result.created, 1);
+  assert.equal(result.skipped, 2);
+  assert.equal(h.writeLog.length, 1);
+  assert.equal(h.writeLog[0].name.indexOf('/receiptPhotos/good') >= 0, true);
+  const fields = h.db[DRILL].receiptPhotos.good.fields;
+  assert.deepEqual(Object.keys(fields).sort(), ['createdBy', 'data', 'entryCreatedBy', 'entryId', 'projectId']);
+  assert.equal(fields.data.bytesValue, good.toString('base64'));
+  assert.equal(h.db[DRILL].receiptPhotos.bad, undefined);
+  assert.equal(h.db[DRILL].receiptPhotos.gone, undefined);
+  assert.equal(h.db[DRILL].receiptMeta, undefined);
+
+  const phase = createHarness();
+  plant(phase, 'backup-2026-11-16.json', {
+    format: 'firestore-rest-v1', date: '2026-11-16', createdAt: '2026-11-16T12:00:00.000Z',
+    documents: [doc('projects', 'p1', { name: str('P') }), metas[0]],
+  });
+  phase.ctx.DriveApp.createFolder('AhlAlJazeera-Receipts').createFolder('p1').createFile(
+    phase.ctx.Utilities.newBlob(good, 'image/jpeg', 'good.jpg'),
+  );
+  const done = phase.ctx.restoreFromBackup('backup-2026-11-16.json', DRILL);
+  assert.equal(done.phase, 'done');
+  assert.ok(phase.db[DRILL].projects.p1);
+  assert.ok(phase.db[DRILL].receiptMeta.good);
+  assert.ok(phase.db[DRILL].receiptPhotos.good);
+  assert.equal(phase.db[DRILL].receiptPhotos.bad, undefined);
+
+  const scoped = createHarness();
+  plant(scoped, 'backup-2026-11-16.json', {
+    format: 'firestore-rest-v1', date: '2026-11-16', createdAt: '2026-11-16T12:00:00.000Z',
+    documents: [doc('projects', 'p1', { name: str('P') }), metas[0]],
+  });
+  scoped.ctx.DriveApp.createFolder('AhlAlJazeera-Receipts').createFolder('p1').createFile(
+    scoped.ctx.Utilities.newBlob(good, 'image/jpeg', 'good.jpg'),
+  );
+  scoped.ctx.restoreFromBackup('backup-2026-11-16.json', 'demo-scoped-target', { collections: ['projects'] });
+  assert.equal(scoped.db['demo-scoped-target'].receiptPhotos, undefined);
+  assert.equal(scoped.writeLog.some(item => item.name.indexOf('receiptPhotos') >= 0), false);
+});
+
+test('T-R19 the seed is the 17 names when discovery returns nothing', () => {
+  const h = createHarness();
+  h.ctx.CONFIG.discoverCollections = false;
+  h.put(LIVE, 'notes', 'n1', { name: str('N') });
+  h.put(LIVE, 'receiptPhotos', 'r1', { bytes: num(4) });
+  h.put(LIVE, 'receiptUsage', 'total', { bytes: num(4), count: num(1), lastEntryId: str('m1') });
+  h.put(LIVE, 'receiptMeta', 'm1', {
+    projectId: str('p1'), bytes: num(4), createdAtServer: ts('2026-11-08T00:00:00.000Z'),
+  });
+  h.ctx.dailyBackup();
+  assert.equal(h.fetches.some(item => item.url.indexOf('listCollectionIds') >= 0), false);
+  const backup = readFile(h, filesNamed(h, 'backup-2026-11-16.json.gz')[0]);
+  assert.deepEqual(Object.keys(backup.counts).sort(), SEED.slice().sort());
+  assert.equal(backup.counts.receiptUsage, 1);
+  assert.equal(backup.counts.receiptMeta, 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(backup.counts, 'notes'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(backup.counts, 'receiptPhotos'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(backup.counts, 'receiptSettings'), false);
+  assert.equal(backup.documents.some(item => item.name.indexOf('/notes/') >= 0), false);
+  assert.equal(backup.documents.some(item => item.name.indexOf('receiptPhotos') >= 0), false);
+  assert.deepEqual(Array.from(h.ctx.CONFIG.collections).sort(), SEED.slice().sort());
+  assert.equal(Array.from(h.ctx.CONFIG.incrCollections).indexOf('receiptMeta') >= 0, true);
+  assert.equal(Array.from(h.ctx.CONFIG.incrCollections).indexOf('receiptUsage'), -1);
+  assert.deepEqual(Array.from(h.ctx.CONFIG.excludeCollections), ['receiptPhotos']);
+  assert.equal(h.source.indexOf('receiptSettings') >= 0, false);
+  h.clock.ms += 1000;
+  h.ctx.incrementalBackup();
+  const incr = incrBodies(h)[0];
+  assert.equal(incr.counts.receiptMeta, 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(incr.counts, 'receiptUsage'), false);
+  assert.equal(idsIn([incr]).indexOf('total'), -1);
+});
+
+test('T-P5 photoBackup writes a missing JPEG and trashes nothing', () => {
+  const h = createHarness();
+  putPhoto(h, 'e1', 'p1', 'jpeg-one', '2026-11-16T08:00:00.000Z');
+  assert.equal(h.files.some(file => file.getName() === 'e1.jpg'), false);
+  const before = h.driveOps.length;
+  h.ctx.photoBackup();
+  const during = h.driveOps.slice(before);
+  assert.equal(during.some(op => op.op === 'createFile' && op.file === 'e1.jpg'), true);
+  assert.deepEqual(during.filter(op => op.op === 'setTrashed' || op.op === 'trash' || op.op === 'delete'), []);
+  const written = h.files.find(file => file.getName() === 'e1.jpg');
+  assert.ok(written);
+  assert.equal(written.trashed, false);
+  assert.equal(h.fetches.some(item => item.url.indexOf('/receiptPhotos/e1') >= 0), true);
+});
+
+test('T-P6 a day-cap stop before any photo query sends no mail', () => {
+  const h = createHarness();
+  h.ctx.CONFIG.pageSize = 10;
+  setReads(h, { full: 39999, photo: 0 });
+  putPhoto(h, 'e9', 'p9', 'zz', '2026-11-16T03:00:00.000Z');
+  h.ctx.photoBackup();
+  assert.equal(h.fetches.some(item => item.url.indexOf(':runQuery') >= 0), false);
+  assert.equal(h.fetches.some(item => item.url.indexOf('/receiptPhotos/') >= 0), false);
+  assert.deepEqual(jpegNames(h), []);
+  assert.equal(h.props.PHOTO_LAST_TS, undefined);
+  assert.equal(h.emails.length, 0);
+  setReads(h, { full: 0, photo: 0 });
+  h.ctx.photoBackup();
+  assert.deepEqual(jpegNames(h), ['e9.jpg']);
+  assert.equal(h.emails.length, 0);
+});
+
+test('T-P7 writeJpeg_ does not trash a JPEG that is already in the folder', () => {
+  const h = createHarness();
+  const root = h.ctx.DriveApp.createFolder('AhlAlJazeera-Receipts');
+  const existing = root.createFolder('p1').createFile(h.ctx.Utilities.newBlob(Buffer.from('already'), 'image/jpeg', 'e1.jpg'));
+  const before = h.driveOps.length;
+  h.ctx.writeJpeg_('p1', 'e1', Array.from(Buffer.from('again')));
+  const during = h.driveOps.slice(before);
+  assert.deepEqual(during.filter(op => op.op === 'setTrashed' || op.op === 'trash' || op.op === 'delete'), []);
+  assert.equal(existing.trashed, false);
+  assert.equal(h.files.filter(file => file.getName() === 'e1.jpg').every(file => !file.trashed), true);
+});
+
+test('T-P8 each photo mail subject and body is the Arabic line', () => {
+  const h = createHarness();
+  h.ctx.CONFIG.photoBudgetPerDay = 0;
+  putPhoto(h, 'old', 'proj-lag', 'abcdef', '2026-11-01T00:00:00.000Z');
+  h.ctx.photoBackup();
+  const budget = 'صور فواتير بانتظار النسخ: 1';
+  const lag = 'صور فواتير بانتظار النسخ: 1 — متأخر منذ 15 أيام';
+  const mails = h.emails.map(mail => ({ subject: mail.subject, body: mail.body }));
+  mails.sort((a, b) => a.body.length - b.body.length);
+  assert.equal(mails.length, 2);
+  assert.deepEqual(mails[0], { subject: budget, body: budget });
+  assert.deepEqual(mails[1], { subject: lag, body: lag });
 });

@@ -31,6 +31,12 @@ function watch(value, where) {
   if (hasPasswordKey(value, new Set())) throw new Error('password key in ' + where);
 }
 
+function copyBytes(data) {
+  if (Buffer.isBuffer(data)) return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  if (Array.isArray(data)) return Buffer.from(data);
+  return Buffer.from(String(data), 'utf8');
+}
+
 function makeBlob(bytes, mime, name) {
   const buf = Buffer.isBuffer(bytes) ? Buffer.from(bytes) : Buffer.from(bytes);
   return {
@@ -104,6 +110,8 @@ function createHarness() {
   const clock = { ms: Date.parse('2026-11-16T12:00:00.000Z') };
   const props = {};
   const files = [];
+  const folders = [];
+  const driveOps = [];
   const triggers = [];
   const logs = [];
   const emails = [];
@@ -124,7 +132,6 @@ function createHarness() {
   let triggerSeq = 0;
   let uuidSeq = 0;
   let lockHeldBy = 0;
-  let folder = null;
   const sharing = { access: 'PRIVATE', editors: [], viewers: [] };
   const ownerEmail = 'owner@example.invalid';
 
@@ -149,16 +156,42 @@ function createHarness() {
     return ensure(project, coll)[id];
   }
 
-  function makeFile(name, bytes, mime, createdMs) {
+  function rootOf(node) {
+    let top = node;
+    while (top && top.parent) top = top.parent;
+    return top;
+  }
+
+  function makeFile(name, bytes, mime, createdMs, folderNode) {
     let created = createdMs == null ? clock.ms : createdMs;
     const id = 'f-' + (++fileSeq);
     const file = {
       trashed: false,
       description: '',
+      _folder: folderNode || null,
       getId() { return id; },
       getName() { return name; },
       getBlob() { return makeBlob(bytes, mime, name); },
-      setTrashed(value) { file.trashed = !!value; return file; },
+      setTrashed(value) {
+        driveOps.push({
+          op: 'setTrashed',
+          folder: file._folder ? file._folder.name : '',
+          root: file._folder ? rootOf(file._folder).name : '',
+          file: name,
+        });
+        file.trashed = !!value;
+        return file;
+      },
+      trash() {
+        driveOps.push({
+          op: 'trash',
+          folder: file._folder ? file._folder.name : '',
+          root: file._folder ? rootOf(file._folder).name : '',
+          file: name,
+        });
+        file.trashed = true;
+        return file;
+      },
       getSize() { return bytes.length; },
       getUrl() { return 'https://drive.google.com/file/d/' + id; },
       setDescription(value) { file.description = String(value); return file; },
@@ -175,29 +208,51 @@ function createHarness() {
     return files.filter(file => !file.trashed);
   }
 
-  function makeFolder(name) {
+  function filesIn(node) {
+    return liveFiles().filter(file => {
+      if (file._folder === node) return true;
+      if (!file._folder && node && !node.parent && node.name === 'AhlAlJazeera-Backups') return true;
+      return false;
+    });
+  }
+
+  function folderApi(node) {
     return {
-      getName() { return name; },
+      getName() { return node.name; },
       getSharingAccess() { return sharing.access; },
       getEditors() { return sharing.editors.map(email => ({ getEmail: () => email })); },
       getViewers() { return sharing.viewers.map(email => ({ getEmail: () => email })); },
-      getFiles() { return iter(liveFiles()); },
-      getFilesByName(fileName) { return iter(liveFiles().filter(file => file.getName() === fileName)); },
-      createFile(a, b, c) {
-        if (typeof a === 'string') {
-          const body = Buffer.from(String(b), 'utf8');
-          return makeFile(a, body, c || 'application/json');
+      getFiles() { return iter(filesIn(node)); },
+      getFilesByName(fileName) { return iter(filesIn(node).filter(file => file.getName() === fileName)); },
+      getFoldersByName(sub) {
+        return iter(folders.filter(child => child.parent === node && child.name === sub).map(folderApi));
+      },
+      createFolder(sub) {
+        let child = folders.find(item => item.parent === node && item.name === sub);
+        if (!child) {
+          child = { name: sub, parent: node };
+          folders.push(child);
+          driveOps.push({ op: 'createFolder', folder: sub, root: rootOf(node).name, file: '' });
         }
-        const blob = a;
-        const body = blob._buf || Buffer.from(blob.getDataAsString(), 'utf8');
-        return makeFile(blob.getName(), body, blob.getContentType() || 'application/octet-stream');
+        return folderApi(child);
+      },
+      createFile(a, b, c) {
+        const fileName = typeof a === 'string' ? a : a.getName();
+        driveOps.push({ op: 'createFile', folder: node.name, root: rootOf(node).name, file: fileName });
+        if (typeof a === 'string') return makeFile(a, Buffer.from(String(b), 'utf8'), c || 'application/json', null, node);
+        return makeFile(fileName, Buffer.from(a.getBytes()), a.getContentType() || 'application/octet-stream', null, node);
       },
     };
   }
 
-  function folderByName(name) {
-    if (!folder) folder = makeFolder(name);
-    return folder.getName() === name ? iter([folder]) : iter([]);
+  function topFolder(name, create) {
+    let node = folders.find(item => !item.parent && item.name === name);
+    if (!node && create) {
+      node = { name: name, parent: null };
+      folders.push(node);
+      driveOps.push({ op: 'createFolder', folder: name, root: name, file: '' });
+    }
+    return node ? folderApi(node) : null;
   }
 
   function response(code, obj) {
@@ -430,11 +485,11 @@ function createHarness() {
     },
     DriveApp: {
       Access: { PRIVATE: 'PRIVATE', ANYONE: 'ANYONE', ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' },
-      getFoldersByName: folderByName,
-      createFolder(name) {
-        if (!folder) folder = makeFolder(name);
-        return folder;
+      getFoldersByName(name) {
+        const found = topFolder(name, false);
+        return found ? iter([found]) : iter([]);
       },
+      createFolder(name) { return topFolder(name, true); },
       getFileById(id) {
         const file = files.find(item => item.getId() === id);
         if (!file) throw new Error('file not found ' + id);
@@ -459,10 +514,9 @@ function createHarness() {
       formatDate: formatDate,
       sleep() {},
       getUuid() { uuidSeq += 1; return 'uuid-' + uuidSeq; },
-      newBlob(data, mime, name) {
-        const bytes = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf8');
-        return makeBlob(bytes, mime, name);
-      },
+      newBlob(data, mime, name) { return makeBlob(copyBytes(data), mime, name); },
+      base64Encode(data) { return copyBytes(data).toString('base64'); },
+      base64Decode(data) { return Array.from(Buffer.from(String(data), 'base64')); },
       gzip(blob, name) {
         const src = blob._buf || Buffer.from(blob.getDataAsString(), 'utf8');
         return makeBlob(zlib.gzipSync(src), 'application/x-gzip', name || blob.getName() + '.gz');
@@ -495,6 +549,7 @@ function createHarness() {
     source: text,
     props: props,
     files: files,
+    driveOps: driveOps,
     triggers: triggers,
     logs: logs,
     emails: emails,
