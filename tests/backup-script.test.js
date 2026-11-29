@@ -82,6 +82,8 @@ test('loaded Code.gs is the file on disk and names no emulator host', () => {
   assert.equal(h.ctx.MSG.busy, 'أكو شغلة نسخ ثانية شغالة هسه، جرّب بعد شوية.');
   assert.equal(h.ctx.MSG.rosterFailed, 'النسخة اليومية انحفظت، بس قائمة حسابات الدخول ما انحفظت. شغّل أمر الإعداد مرة وحدة ووافق على الصلاحيات.');
   assert.equal(h.ctx.MSG.setupDone, 'الإعداد خلص.');
+  assert.equal(h.ctx.MSG.photoBudget(1), 'صور فواتير بانتظار النسخ: 1');
+  assert.equal(h.ctx.MSG.photoLag(1, 15), 'صور فواتير بانتظار النسخ: 1 — متأخر منذ 15 أيام');
 });
 
 test('T-R1 create-only resume counts a resent batch as already existed', () => {
@@ -820,7 +822,9 @@ test('T-P3 a photo budget stop keeps the cursor and mails counts once', () => {
   assert.deepEqual(jpegNames(h), ['e1.jpg']);
   assert.equal(h.props.PHOTO_LAST_TS, undefined);
   assert.equal(h.emails.length, 1);
-  assert.equal(h.emails[0].body, 'pending=1');
+  assert.equal(h.emails[0].subject, 'صور فواتير بانتظار النسخ: 1');
+  assert.equal(h.emails[0].body, 'صور فواتير بانتظار النسخ: 1');
+  assert.equal(h.emails[0].subject, h.emails[0].body);
   assert.equal(h.emails[0].body.indexOf('p1'), -1);
   h.ctx.photoBackup();
   assert.equal(h.emails.length, 1);
@@ -837,11 +841,16 @@ test('T-P3 a photo budget stop keeps the cursor and mails counts once', () => {
   lag.ctx.photoBackup();
   assert.deepEqual(jpegNames(lag), []);
   assert.equal(lag.props.PHOTO_LAST_TS, undefined);
-  const bodies = lag.emails.map(mail => mail.body).sort();
-  assert.deepEqual(bodies, ['pending=1', 'pending=1 days=15']);
-  bodies.forEach(body => {
-    assert.equal(body.indexOf('proj-lag'), -1);
-    assert.equal(body.indexOf('old'), -1);
+  const budgetMail = 'صور فواتير بانتظار النسخ: 1';
+  const lagMail = 'صور فواتير بانتظار النسخ: 1 — متأخر منذ 15 أيام';
+  assert.deepEqual(lag.emails.map(mail => mail.subject).sort(), [budgetMail, lagMail].sort());
+  assert.deepEqual(lag.emails.map(mail => mail.body).sort(), [budgetMail, lagMail].sort());
+  lag.emails.forEach(mail => {
+    assert.equal(mail.subject, mail.body);
+    assert.equal(mail.body.indexOf('pending='), -1);
+    assert.equal(mail.body.indexOf('days='), -1);
+    assert.equal(mail.body.indexOf('proj-lag'), -1);
+    assert.equal(mail.body.indexOf('old'), -1);
   });
   lag.ctx.photoBackup();
   assert.equal(lag.emails.length, 2);

@@ -88,6 +88,12 @@ var MSG = {
   rosterFailed:
     'النسخة اليومية انحفظت، بس قائمة حسابات الدخول ما انحفظت. شغّل أمر الإعداد مرة وحدة ووافق على الصلاحيات.',
   setupDone: 'الإعداد خلص.',
+  photoBudget: function (pending) {
+    return 'صور فواتير بانتظار النسخ: ' + pending;
+  },
+  photoLag: function (pending, days) {
+    return 'صور فواتير بانتظار النسخ: ' + pending + ' — متأخر منذ ' + days + ' أيام';
+  },
 };
 
 var BASE = 'https://firestore.googleapis.com/v1/projects/';
@@ -658,10 +664,10 @@ function photoBackup() {
     startAfter = lastName;
   }
   // A stop before a page is read does not know the remainder, so pending=0 is not mailed.
-  if (stopped && pending > 0) mailOnce_('photo-budget', 'quota', 'pending=' + pending);
+  if (stopped && pending > 0) mailOnce_('photo-budget', 'quota', MSG.photoBudget(pending));
   if (stopped && lagIso) {
     var behind = daysBetween_(baghdadDayOf_(lagIso), today_());
-    if (behind > 3) mailOnce_('photo-lag', 'baghdad', 'pending=' + pending + ' days=' + behind);
+    if (behind > 3) mailOnce_('photo-lag', 'baghdad', MSG.photoLag(pending, behind));
   }
   return { pending: pending, cursorDate: photoCursorDate_() };
 }
