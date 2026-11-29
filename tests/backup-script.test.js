@@ -1,0 +1,730 @@
+// Synthetic fixtures only. No network, no real backup, no live project calls.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const { createHarness, sha256, SOURCE } = require('./helpers/apps-script-vm');
+
+const LIVE = 'ahl-aljazeera-accounting';
+const DRILL = 'demo-backup-restore';
+const SEED = [
+  'ledgerEntries', 'projects', 'users', 'projectFinance', 'subcontracts',
+  'subcontractTerms', 'subcontractAmendments', 'foremen', 'foremanMoves',
+  'parties', 'agreements', 'accountTxns', 'advanceCaps', 'statementApprovals',
+  'laborReviews',
+];
+
+function str(value) { return { stringValue: value }; }
+function num(value) { return { integerValue: String(value) }; }
+function ts(iso) { return { timestampValue: iso }; }
+function doc(coll, id, fields) {
+  return { name: 'projects/' + LIVE + '/databases/(default)/documents/' + coll + '/' + id, fields: fields };
+}
+function idOf(name) { return String(name).split('/').pop(); }
+function quotaDay(h) {
+  return h.ctx.Utilities.formatDate(new Date(h.clock.ms), 'America/Los_Angeles', 'yyyy-MM-dd');
+}
+function setReads(h, patch) {
+  const day = Object.assign({ day: quotaDay(h), full: 0, incr: 0, photo: 0, diff: 0 }, patch || {});
+  h.props.READS_DAY = JSON.stringify(day);
+}
+function plant(h, name, body) {
+  return h.addFile(name, JSON.stringify(body));
+}
+function readFile(h, file) {
+  const blob = file.getBlob();
+  const text = /\.gz$/.test(file.getName())
+    ? h.ctx.Utilities.ungzip(blob.setContentType('application/x-gzip')).getDataAsString()
+    : blob.getDataAsString();
+  return JSON.parse(text);
+}
+function filesNamed(h, prefix) {
+  return h.files.filter(file => !file.trashed && file.getName().indexOf(prefix) === 0);
+}
+function incrBodies(h) {
+  return filesNamed(h, 'incr-').map(file => readFile(h, file));
+}
+function idsIn(bodies) {
+  const ids = [];
+  bodies.forEach(body => (body.documents || []).forEach(item => ids.push(idOf(item.name))));
+  return ids;
+}
+function zeroFetches(h) { h.fetches.length = 0; }
+function projectOf(url) {
+  const match = String(url).match(/\/projects\/([^/?]+)/);
+  return match ? decodeURIComponent(match[1]) : '';
+}
+function badKey(value, seen) {
+  if (!value || typeof value !== 'object') return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (Array.isArray(value)) return value.some(item => badKey(item, seen));
+  return Object.keys(value).some(key => key === 'password' || key === 'rawPassword' || badKey(value[key], seen));
+}
+function addDays(day, n) {
+  return new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+}
+
+test('loaded Code.gs is the file on disk and names no emulator host', () => {
+  const h = createHarness();
+  const disk = fs.readFileSync(SOURCE);
+  assert.equal(h.hash, sha256(disk));
+  assert.equal(sha256(Buffer.from(h.source)), sha256(disk));
+  assert.equal(/localhost|127\.0\.0\.1|:8080|:9099/.test(h.source), false);
+  assert.equal(h.ctx.CONFIG.scriptVersion, 'bg-r1');
+  assert.deepEqual(Array.from(h.ctx.CONFIG.excludeCollections), ['receiptPhotos']);
+  assert.equal(h.ctx.MSG.folderShared, 'مجلد النسخ الاحتياطي صاير مشارك ويا ناس ثانيين، فما حفظنا قائمة حسابات الدخول. رجّع المجلد خاص بيك بس.');
+  assert.equal(h.ctx.MSG.budgetStop, 'النسخة الإضافية اللي كل 6 ساعات وقفت اليوم لأن القراءات وصلت الحد. النسخة اليومية شغالة وما ضاع شي، ترجع تكمل وحدها.');
+  assert.equal(h.ctx.MSG.readWarn, 'تنبيه: قراءات اليوم صارت أكثر من 35000 من أصل 50000. النسخ شغال، بس لازم نسوي خطة نخلي النسخة الكاملة أسبوعية.');
+  assert.equal(h.ctx.MSG.liveRefused, 'مرفوض: هذا البرنامج ما يكتب ولا يرجّع أي شي على البيانات الحقيقية. استعمل مشروع تجريبي فارغ.');
+  assert.equal(h.ctx.MSG.badId, 'مرفوض: اسم المشروع مو صحيح.');
+  assert.equal(h.ctx.MSG.notEmpty, 'مرفوض: المشروع اللي اخترته بيه بيانات. الإرجاع يصير بس على مشروع فارغ.');
+  assert.equal(h.ctx.MSG.busy, 'أكو شغلة نسخ ثانية شغالة هسه، جرّب بعد شوية.');
+  assert.equal(h.ctx.MSG.rosterFailed, 'النسخة اليومية انحفظت، بس قائمة حسابات الدخول ما انحفظت. شغّل أمر الإعداد مرة وحدة ووافق على الصلاحيات.');
+  assert.equal(h.ctx.MSG.setupDone, 'الإعداد خلص.');
+});
+
+test('T-R1 create-only resume counts a resent batch as already existed', () => {
+  const h = createHarness();
+  h.ctx.CONFIG.restoreBatchSize = 1;
+  plant(h, 'backup-2026-11-16.json', {
+    format: 'firestore-rest-v1', date: '2026-11-16', createdAt: '2026-11-16T12:00:00.000Z',
+    documents: [
+      doc('projects', 'p1', { name: str('A') }),
+      doc('ledgerEntries', 'L1', { amount: num(1), createdAtServer: ts('2026-11-01T00:00:00.000Z') }),
+    ],
+  });
+  h.hooks.throwAfterBatchWriteCommit = true;
+  assert.throws(() => h.ctx.restoreFromBackup('backup-2026-11-16.json', DRILL), /injected write crash/);
+  assert.equal(JSON.parse(h.props.RESTORE_STATE).nextIndex, 0);
+  h.db[DRILL].projects.p1.fields.name = str('sentinel');
+  zeroFetches(h);
+  const done = h.ctx.restoreContinue();
+  assert.equal(h.fetches.filter(item => item.url.indexOf('listCollectionIds') >= 0).length, 0);
+  assert.equal(done.phase, 'done');
+  assert.equal(done.overwritten, 0);
+  assert.equal(done.skipped, 1);
+  assert.equal(done.created, 1);
+  assert.deepEqual(h.db[DRILL].projects.p1.fields.name, str('sentinel'));
+  assert.ok(h.db[DRILL].ledgerEntries.L1);
+  const writesBefore = h.writeLog.length;
+  zeroFetches(h);
+  assert.throws(() => h.ctx.restoreFromBackup('backup-2026-11-16.json', DRILL), /target not empty/);
+  assert.equal(h.fetches.length, 1);
+  assert.equal(h.fetches[0].url.indexOf(':listCollectionIds') >= 0, true);
+  assert.equal(h.writeLog.length, writesBefore);
+
+  const auth = createHarness();
+  auth.ctx.CONFIG.restoreBatchSize = 1;
+  const target = 'demo-auth-target';
+  plant(auth, 'backup-2026-11-16.json', {
+    format: 'firestore-rest-v1', date: '2026-11-16', createdAt: '2026-11-16T12:00:00.000Z',
+    documents: [doc('projects', 'p1', { name: str('A') })],
+  });
+  plant(auth, 'auth-2026-11-16.json', {
+    format: 'auth-roster-v1',
+    users: [
+      { localId: 'u1', email: 'a@example.invalid' },
+      { localId: 'u2', email: 'a@example.invalid' },
+      { localId: 'u3', email: 'c@example.invalid' },
+    ],
+  });
+  auth.hooks.throwAfterAuthCreate = true;
+  assert.throws(() => auth.ctx.restoreFromBackup('backup-2026-11-16.json', target), /injected auth crash/);
+  assert.deepEqual(auth.authDb[target].map(user => user.localId), ['u1']);
+  const resumed = auth.ctx.restoreContinue();
+  assert.equal(resumed.phase, 'done');
+  assert.equal(resumed.skipped, 1);
+  assert.equal(resumed.conflicts, 1);
+  assert.equal(resumed.overwritten, 0);
+  assert.deepEqual(auth.authDb[target].map(user => user.localId).sort(), ['u1', 'u3']);
+
+  const stopped = createHarness();
+  stopped.ctx.CONFIG.restoreBatchSize = 1;
+  plant(stopped, 'backup-2026-11-16.json', {
+    format: 'firestore-rest-v1', date: '2026-11-16', createdAt: '2026-11-16T12:00:00.000Z',
+    documents: [doc('projects', 'p1', { name: str('A') })],
+  });
+  stopped.hooks.nextWriteCode = 7;
+  assert.throws(() => stopped.ctx.restoreFromBackup('backup-2026-11-16.json', 'demo-status-seven'), /restore stopped/);
+  const state = JSON.parse(stopped.props.RESTORE_STATE);
+  assert.equal(state.nextIndex, 0);
+  assert.ok(state.errorCount >= 1);
+  assert.equal(stopped.db['demo-status-seven'] && stopped.db['demo-status-seven'].projects.p1, undefined);
+});
+
+test('T-R2 resume goes through the recorded trigger handler', () => {
+  function run(advance) {
+    const h = createHarness();
+    h.ctx.CONFIG.restoreBatchSize = 1;
+    h.ctx.CONFIG.maxRunMs = 1000;
+    plant(h, 'backup-2026-11-16.json', {
+      format: 'firestore-rest-v1', date: '2026-11-16', createdAt: '2026-11-16T12:00:00.000Z',
+      documents: [doc('projects', 'p1', { name: str('A') }), doc('projects', 'p2', { name: str('B') })],
+    });
+    if (advance) h.hooks.advanceAfterWrites = 1;
+    const first = h.ctx.restoreFromBackup('backup-2026-11-16.json', DRILL);
+    if (advance) {
+      assert.equal(first.phase, 'full');
+      assert.equal(first.nextIndex, 1);
+      const trigger = h.triggers.find(item => item.getHandlerFunction() === 'restoreContinue');
+      assert.ok(trigger);
+      const done = h.ctx[trigger.getHandlerFunction()]({ authMode: 'FULL', triggerUid: 'x' });
+      assert.equal(done.phase, 'done');
+      return { created: done.created, skipped: done.skipped, db: h.db[DRILL].projects };
+    }
+    assert.equal(first.phase, 'done');
+    return { created: first.created, skipped: first.skipped, db: h.db[DRILL].projects };
+  }
+  const clean = run(false);
+  const resumed = run(true);
+  assert.equal(resumed.created, clean.created);
+  assert.equal(resumed.skipped, clean.skipped);
+  assert.equal(resumed.created, 2);
+  assert.equal(resumed.skipped, 0);
+  assert.deepEqual(resumed.db.p1.fields, clean.db.p1.fields);
+  assert.deepEqual(resumed.db.p2.fields, clean.db.p2.fields);
+});
+
+test('T-R3 incr files apply in name order and legacy files by created time', () => {
+  const h = createHarness();
+  const created = '2026-11-16T12:00:00.000Z';
+  plant(h, 'backup-2026-11-16.json', {
+    format: 'firestore-rest-v1', date: '2026-11-16', createdAt: created,
+    documents: [doc('ledgerEntries', 'A', { createdAtServer: ts('2026-11-01T00:00:00.000Z') })],
+  });
+  plant(h, 'incr-2026-11-16T150002.json', {
+    format: 'incr-v1', createdAt: '2026-11-16T15:00:02.000Z',
+    documents: [doc('ledgerEntries', 'C', { createdAtServer: ts('2026-11-02T00:00:02.000Z') })],
+  });
+  plant(h, 'incr-2026-11-16T150001.json', {
+    format: 'incr-v1', createdAt: '2026-11-16T15:00:01.000Z',
+    documents: [doc('ledgerEntries', 'B', { createdAtServer: ts('2026-11-02T00:00:01.000Z') })],
+  });
+  plant(h, 'ledger-incr-2026-11-16.json', {
+    documents: [doc('ledgerEntries', 'E', { createdAtServer: ts('2026-11-03T00:00:01.000Z') })],
+  }, );
+  h.files[h.files.length - 1].setCreatedMs(Date.parse('2026-11-16T11:00:00Z'));
+  plant(h, 'ledger-incr-2026-11-16.json', {
+    documents: [doc('ledgerEntries', 'D', { createdAtServer: ts('2026-11-03T00:00:00.000Z') })],
+  });
+  h.files[h.files.length - 1].setCreatedMs(Date.parse('2026-11-16T10:00:00Z'));
+  plant(h, 'incr-2026-11-16T150003.json', {
+    format: 'incr-v1', createdAt: '2026-11-16T15:00:03.000Z',
+    documents: [doc('ledgerEntries', 'F', { createdAtServer: ts('2026-11-04T00:00:00.000Z') })],
+  });
+  plant(h, 'incr-2026-11-16T150003.json', {
+    format: 'incr-v1', createdAt: '2026-11-16T15:00:03.000Z',
+    documents: [doc('ledgerEntries', 'G', { createdAtServer: ts('2026-11-04T00:00:01.000Z') })],
+  });
+  h.reverseFiles();
+  const done = h.ctx.restoreFromBackup('backup-2026-11-16.json', DRILL);
+  assert.equal(done.phase, 'done');
+  const order = h.writeLog.map(item => idOf(item.name));
+  assert.deepEqual(order, ['A', 'B', 'C', 'F', 'G', 'D', 'E']);
+  assert.equal(new Set(order).size, order.length);
+});
+
+test('T-R4 a timestamp that straddles a page is copied once', () => {
+  const h = createHarness();
+  h.ctx.CONFIG.pageSize = 2;
+  const t1 = '2026-11-04T00:00:00.000Z';
+  const t2 = '2026-11-04T00:00:01.000Z';
+  h.put(LIVE, 'ledgerEntries', 'a', { createdAtServer: ts(t1) });
+  h.put(LIVE, 'ledgerEntries', 'b', { createdAtServer: ts(t2) });
+  h.put(LIVE, 'ledgerEntries', 'c', { createdAtServer: ts(t2) });
+  h.ctx.incrementalBackup();
+  const first = incrBodies(h);
+  assert.equal(first.length, 1);
+  assert.deepEqual(idsIn(first).sort(), ['a', 'b', 'c']);
+  assert.equal(JSON.parse(h.props.INCR_CURSORS).ledgerEntries, t2);
+  h.clock.ms += 1000;
+  h.ctx.incrementalBackup();
+  assert.equal(incrBodies(h).length, 1);
+});
+
+test('T-R5 read buckets stop incrementals and still run the daily backup', () => {
+  const running = createHarness();
+  setReads(running, { full: 20000, incr: 0 });
+  running.props.LEDGER_LAST_TS = '2026-11-02T00:00:00.000Z';
+  running.put(LIVE, 'ledgerEntries', 'old', { createdAtServer: ts('2026-11-01T00:00:00.000Z') });
+  running.put(LIVE, 'ledgerEntries', 'neu', { createdAtServer: ts('2026-11-03T00:00:00.000Z') });
+  running.ctx.incrementalBackup();
+  const ran = JSON.parse(running.props.READS_DAY);
+  assert.equal(ran.full, 20000);
+  assert.ok(ran.incr > 0);
+  assert.deepEqual(idsIn(incrBodies(running)), ['neu']);
+  assert.equal(running.emails.length, 0);
+
+  const tied = createHarness();
+  tied.ctx.CONFIG.pageSize = 2;
+  tied.ctx.CONFIG.incrBudgetPerDay = 2;
+  const same = '2026-11-05T00:00:00.000Z';
+  tied.put(LIVE, 'ledgerEntries', 'a', { createdAtServer: ts(same) });
+  tied.put(LIVE, 'ledgerEntries', 'b', { createdAtServer: ts(same) });
+  tied.put(LIVE, 'ledgerEntries', 'c', { createdAtServer: ts(same) });
+  tied.ctx.incrementalBackup();
+  assert.deepEqual(idsIn(incrBodies(tied)).sort(), ['a', 'b']);
+  assert.equal(JSON.parse(tied.props.INCR_CURSORS || '{}').ledgerEntries, undefined);
+  assert.equal(tied.emails.length, 1);
+  assert.equal(tied.emails[0].body, tied.ctx.MSG.budgetStop);
+  tied.ctx.CONFIG.incrBudgetPerDay = 15000;
+  tied.clock.ms += 1000;
+  tied.ctx.incrementalBackup();
+  assert.equal(tied.emails.length, 1);
+  assert.ok(idsIn(incrBodies(tied)).indexOf('c') >= 0);
+
+  const edge = createHarness();
+  edge.ctx.CONFIG.pageSize = 2;
+  edge.ctx.CONFIG.incrBudgetPerDay = 2;
+  const t1 = '2026-11-06T00:00:00.000Z';
+  const t2 = '2026-11-06T00:00:01.000Z';
+  edge.put(LIVE, 'ledgerEntries', 'a', { createdAtServer: ts(t1) });
+  edge.put(LIVE, 'ledgerEntries', 'b', { createdAtServer: ts(t2) });
+  edge.put(LIVE, 'ledgerEntries', 'c', { createdAtServer: ts(t2) });
+  edge.ctx.incrementalBackup();
+  assert.equal(JSON.parse(edge.props.INCR_CURSORS).ledgerEntries, t1);
+  assert.equal(idsIn(incrBodies(edge)).indexOf('c'), -1);
+  edge.ctx.CONFIG.incrBudgetPerDay = 15000;
+  edge.clock.ms += 1000;
+  edge.ctx.incrementalBackup();
+  assert.ok(idsIn(incrBodies(edge)).indexOf('c') >= 0);
+
+  const capped = createHarness();
+  setReads(capped, { full: 39900, incr: 0 });
+  capped.ctx.CONFIG.pageSize = 300;
+  capped.put(LIVE, 'ledgerEntries', 'x', { createdAtServer: ts('2026-11-07T00:00:00.000Z') });
+  capped.ctx.incrementalBackup();
+  assert.equal(filesNamed(capped, 'incr-').length, 0);
+  assert.equal(capped.fetches.filter(item => item.url.indexOf(':runQuery') >= 0).length, 0);
+  assert.equal(capped.emails.length, 1);
+  assert.equal(capped.emails[0].body, capped.ctx.MSG.budgetStop);
+  assert.equal(JSON.parse(capped.props.READS_DAY).incr, 0);
+
+  const reset = createHarness();
+  reset.clock.ms = Date.parse('2026-11-16T07:59:00.000Z');
+  const before = quotaDay(reset);
+  setReads(reset, { day: before, full: 12345, incr: 50 });
+  reset.clock.ms = Date.parse('2026-11-16T08:01:00.000Z');
+  const after = quotaDay(reset);
+  assert.notEqual(before, after);
+  reset.ctx.incrementalBackup();
+  const later = JSON.parse(reset.props.READS_DAY);
+  assert.equal(later.day, after);
+  assert.equal(later.full, 0);
+  assert.ok(later.incr > 0 && later.incr < 50);
+
+  const daily = createHarness();
+  setReads(daily, { full: 36000, incr: 20000 });
+  daily.put(LIVE, 'projects', 'p1', { name: str('P') });
+  daily.ctx.dailyBackup();
+  assert.equal(filesNamed(daily, 'backup-2026-11-16.json.gz').length, 1);
+  assert.ok(daily.emails.some(mail => mail.body === daily.ctx.MSG.readWarn));
+});
+
+test('T-R6 live, malformed, and non-empty targets are refused', () => {
+  const h = createHarness();
+  function refuses(fn, pattern) {
+    zeroFetches(h);
+    assert.throws(fn, pattern);
+    assert.equal(h.fetches.length, 0);
+  }
+  ['ahl-aljazeera-accounting', ' AHL-ALJAZEERA-ACCOUNTING '].forEach(raw => {
+    refuses(() => h.ctx.restoreFromBackup('backup-2026-11-16.json', raw), /live target refused/);
+    refuses(() => h.ctx.restoreFromBackup('backup-2026-11-16.json', raw, { mode: 'overwrite', confirm: 'nope' }), /live target refused/);
+    refuses(() => h.ctx.restoreAuthRoster({ users: [] }, raw), /live target refused/);
+    h.props.RESTORE_STATE = JSON.stringify({ targetProjectId: raw.trim().toLowerCase(), phase: 'full' });
+    refuses(() => h.ctx.restoreContinue(), /live target refused/);
+    delete h.props.RESTORE_STATE;
+  });
+  h.props.RESTORE_STATE = JSON.stringify({ targetProjectId: '123456789012', phase: 'full' });
+  refuses(() => h.ctx.restoreContinue(), /invalid target id/);
+  delete h.props.RESTORE_STATE;
+  ['123456789012', 'ahl-aljazeera-accounting/', 'ahl-aljazeera-accounting%2F',
+    'demo-x%2F..%2Fahl-aljazeera-accounting', '../ahl-aljazeera-accounting',
+    'demo-x/../ahl-aljazeera-accounting', 'demo x', '', null, {}].forEach(raw => {
+    refuses(() => h.ctx.restoreFromBackup('backup-2026-11-16.json', raw), /invalid target id/);
+  });
+
+  h.put(DRILL, 'projects', 'p1', { name: str('taken') });
+  plant(h, 'backup-2026-11-16.json', {
+    format: 'firestore-rest-v1', date: '2026-11-16', createdAt: '2026-11-16T12:00:00.000Z', documents: [],
+  });
+  zeroFetches(h);
+  assert.throws(() => h.ctx.restoreFromBackup('backup-2026-11-16.json', DRILL), /target not empty/);
+  assert.equal(h.fetches.length, 1);
+  assert.equal(h.fetches[0].url.indexOf(':listCollectionIds') >= 0, true);
+
+  h.authDb[DRILL] = [{ localId: 'u', email: 'u@example.invalid' }];
+  const emptyAuth = 'demo-auth-busy';
+  h.authDb[emptyAuth] = [{ localId: 'u', email: 'u@example.invalid' }];
+  zeroFetches(h);
+  assert.throws(() => h.ctx.restoreAuthRoster({ users: [{ localId: 'n', email: 'n@example.invalid' }] }, emptyAuth), /target not empty/);
+  assert.equal(h.fetches.filter(item => item.url.indexOf('batchGet') >= 0).length, 1);
+  assert.equal(h.fetches.filter(item => item.url.indexOf('batchCreate') >= 0).length, 0);
+
+  const live = h.ctx.checkedTarget_(LIVE, { allowLive: true });
+  const forged = Object.freeze({ id: LIVE, checked: true });
+  [live, forged, LIVE].forEach(ct => {
+    refuses(() => h.ctx.batchWrite_(ct, []), /live target refused|invalid target id/);
+    refuses(() => h.ctx.authBatchCreate_(ct, []), /live target refused|invalid target id/);
+  });
+
+  const diff = createHarness();
+  diff.put(LIVE, 'projects', 'p1', { name: str('A') });
+  plant(diff, 'backup-2026-11-16.json', {
+    format: 'firestore-rest-v1', date: '2026-11-16', createdAt: '2026-11-16T12:00:00.000Z',
+    documents: [doc('projects', 'p1', { name: str('A') })],
+  });
+  const report = diff.ctx.dryRunRestoreDiff('backup-2026-11-16.json', LIVE, { collections: ['projects'] });
+  assert.equal(report.targetProjectId, LIVE);
+  diff.fetches.forEach(item => {
+    assert.equal(projectOf(item.url), LIVE);
+    assert.equal(item.url.indexOf(':batchWrite') >= 0, false);
+    assert.equal(item.url.indexOf('batchCreate') >= 0, false);
+    assert.equal(item.url.indexOf('documentId=') >= 0, false);
+    assert.equal(item.url.indexOf('accounts:update') >= 0, false);
+  });
+
+  const cased = createHarness();
+  plant(cased, 'backup-2026-11-16.json', {
+    format: 'firestore-rest-v1', date: '2026-11-16', createdAt: '2026-11-16T12:00:00.000Z',
+    documents: [doc('projects', 'p1', { name: str('A') })],
+  });
+  cased.ctx.restoreFromBackup('backup-2026-11-16.json', ' Demo-Backup-Restore ');
+  assert.ok(cased.fetches.length > 0);
+  cased.fetches.forEach(item => {
+    assert.equal(projectOf(item.url), DRILL);
+    assert.equal(item.url.indexOf('Demo-Backup-Restore') >= 0, false);
+  });
+});
+
+test('T-R7 overwrite needs a fresh token for the same collections', () => {
+  const h = createHarness();
+  plant(h, 'backup-2026-11-16.json', {
+    format: 'firestore-rest-v1', date: '2026-11-16', createdAt: '2026-11-16T12:00:00.000Z',
+    documents: [
+      doc('projects', 'p1', { name: str('A') }),
+      doc('ledgerEntries', 'L1', { amount: num(1) }),
+    ],
+  });
+  h.put(DRILL, 'projects', 'p1', { name: str('B') });
+  h.put(DRILL, 'ledgerEntries', 'L1', { amount: num(2) });
+  h.put(DRILL, 'ledgerEntries', 'L2', { amount: num(9) });
+  const broad = h.ctx.dryRunRestoreDiff('backup-2026-11-16.json', DRILL);
+  assert.equal(broad.perCollection.projects.different, 1);
+  assert.equal(broad.perCollection.ledgerEntries.different, 1);
+  assert.equal(broad.perCollection.ledgerEntries.extraOnTarget, 1);
+  function refuse(options, pattern) {
+    zeroFetches(h);
+    assert.throws(() => h.ctx.restoreFromBackup('backup-2026-11-16.json', DRILL, options), pattern);
+    assert.equal(h.fetches.length, 0);
+  }
+  refuse({ mode: 'overwrite' }, /confirm required/);
+  refuse({ mode: 'overwrite', confirm: 'wrong', collections: broad.collections }, /confirm mismatch/);
+  refuse({ mode: 'overwrite', confirm: broad.confirmToken, collections: ['projects'] }, /confirm mismatch/);
+  const stamp = h.clock.ms;
+  h.clock.ms += (2 * 60 * 60 * 1000) + 5;
+  refuse({ mode: 'overwrite', confirm: broad.confirmToken, collections: broad.collections }, /confirm expired/);
+  h.clock.ms = stamp;
+  const scoped = h.ctx.dryRunRestoreDiff('backup-2026-11-16.json', DRILL, { collections: ['projects'] });
+  h.writeLog.length = 0;
+  const done = h.ctx.restoreFromBackup('backup-2026-11-16.json', DRILL, {
+    mode: 'overwrite', confirm: scoped.confirmToken, collections: ['projects'],
+  });
+  assert.equal(done.phase, 'done');
+  assert.deepEqual(h.db[DRILL].projects.p1.fields.name, str('A'));
+  assert.deepEqual(h.db[DRILL].ledgerEntries.L1.fields.amount, num(2));
+  assert.ok(h.db[DRILL].ledgerEntries.L2);
+  assert.deepEqual(h.writeLog.map(item => idOf(item.name)), ['p1']);
+});
+
+test('T-R8 auth rows drop hash and salt, and a 403 uses the users documents', () => {
+  const h = createHarness();
+  h.authDb[LIVE] = [{
+    localId: 'u1', email: 'a@example.invalid', emailVerified: true, disabled: false, displayName: 'A',
+    passwordHash: 'hash-not-real', salt: 'salt-not-real',
+    providerUserInfo: [{ providerId: 'password' }],
+  }];
+  h.ctx.dailyBackup();
+  const roster = readFile(h, filesNamed(h, 'auth-')[0]);
+  assert.equal(roster.source, 'batchGet');
+  assert.equal(Object.prototype.hasOwnProperty.call(roster.users[0], 'passwordHash'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(roster.users[0], 'salt'), false);
+  assert.deepEqual(roster.users[0].providerIds, ['password']);
+  assert.equal(roster.scriptVersion, 'bg-r1');
+
+  const fallback = createHarness();
+  fallback.hooks.authHttp = 403;
+  fallback.put(LIVE, 'users', 'u2', { email: str('b@example.invalid'), displayName: str('B') });
+  fallback.ctx.dailyBackup();
+  const body = readFile(fallback, filesNamed(fallback, 'auth-')[0]);
+  assert.equal(body.source, 'users-fallback');
+  assert.deepEqual(body.users, [{ localId: 'u2', email: 'b@example.invalid', displayName: 'B' }]);
+  const side = readFile(fallback, filesNamed(fallback, 'backup-2026-11-16.meta.json')[0]);
+  assert.equal(side.auth, 'users-fallback');
+});
+
+test('T-R9 a shared folder still gets the daily file and skips the roster', () => {
+  function shared(mutate) {
+    const h = createHarness();
+    mutate(h);
+    h.ctx.dailyBackup();
+    assert.equal(filesNamed(h, 'auth-').length, 0);
+    assert.equal(filesNamed(h, 'backup-2026-11-16.json.gz').length, 1);
+    assert.equal(h.emails.length, 1);
+    assert.equal(h.emails[0].body, h.ctx.MSG.folderShared);
+    assert.equal(readFile(h, filesNamed(h, 'backup-2026-11-16.meta.json')[0]).auth, 'skipped-folder-shared');
+  }
+  shared(h => { h.sharing.access = h.ctx.DriveApp.Access.ANYONE_WITH_LINK; });
+  shared(h => { h.sharing.editors = ['other@example.invalid']; });
+  shared(h => { h.sharing.viewers = ['other@example.invalid']; });
+});
+
+test('T-R10 a held lock skips the incremental, delays the daily run, and stops a restore', () => {
+  const h = createHarness();
+  h.holdLock();
+  zeroFetches(h);
+  assert.equal(h.ctx.incrementalBackup(), null);
+  assert.equal(h.fetches.length, 0);
+  h.ctx.dailyBackup();
+  const daily = h.triggers.filter(item => item.getHandlerFunction() === 'dailyBackup');
+  assert.equal(daily.length, 1);
+  assert.equal(daily[0].spec.kind, 'after');
+  assert.equal(daily[0].spec.ms, 600000);
+  assert.throws(() => h.ctx.restoreFromBackup('backup-2026-11-16.json', DRILL), err => err.message === h.ctx.MSG.busy);
+  assert.equal(h.fetches.length, 0);
+});
+
+test('T-R11 receiptPhotos is excluded from backup, incr, diff, and restore', () => {
+  const h = createHarness();
+  h.put(LIVE, 'projects', 'p1', { name: str('P') });
+  h.put(LIVE, 'notes', 'n1', { name: str('N') });
+  h.put(LIVE, 'receiptPhotos', 'r1', { bytes: num(10) });
+  h.put(LIVE, 'ledgerEntries', 'L1', { createdAtServer: ts('2026-11-01T00:00:00.000Z') });
+  h.ctx.dailyBackup();
+  assert.equal(h.fetches.some(item => item.url.indexOf('receiptPhotos') >= 0), false);
+  const gz = filesNamed(h, 'backup-2026-11-16.json.gz')[0];
+  const backup = readFile(h, gz);
+  assert.equal(backup.scriptVersion, 'bg-r1');
+  assert.deepEqual(backup.excluded, ['receiptPhotos']);
+  assert.equal(Object.prototype.hasOwnProperty.call(backup.counts, 'receiptPhotos'), false);
+  assert.equal(backup.counts.notes, 1);
+  assert.equal(backup.documents.some(item => item.name.indexOf('receiptPhotos') >= 0), false);
+  const sideFile = filesNamed(h, 'backup-2026-11-16.meta.json')[0];
+  const side = readFile(h, sideFile);
+  assert.equal(gz.getDescription(), sideFile.getBlob().getDataAsString());
+  assert.equal(side.format, 'backup-meta-v1');
+  assert.equal(side.scriptVersion, 'bg-r1');
+  assert.equal(side.date, '2026-11-16');
+  assert.deepEqual(side.excluded, ['receiptPhotos']);
+  assert.equal(Object.prototype.hasOwnProperty.call(side.counts, 'receiptPhotos'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(side, 'photoBackup'), false);
+  const roster = readFile(h, filesNamed(h, 'auth-')[0]);
+  assert.equal(roster.scriptVersion, 'bg-r1');
+  assert.deepEqual(roster.excluded, ['receiptPhotos']);
+  h.clock.ms += 1000;
+  h.ctx.incrementalBackup();
+  const incr = incrBodies(h);
+  assert.equal(incr.length, 1);
+  assert.equal(incr[0].scriptVersion, 'bg-r1');
+  assert.deepEqual(incr[0].excluded, ['receiptPhotos']);
+  assert.equal(idsIn(incr).indexOf('r1'), -1);
+
+  const target = 'demo-exclude-target';
+  plant(h, 'plant.json', {
+    format: 'firestore-rest-v1', date: '2026-11-16', createdAt: '2026-11-16T11:00:00.000Z',
+    documents: [doc('projects', 'p9', { name: str('Q') }), doc('receiptPhotos', 'r9', { bytes: num(1) })],
+  });
+  zeroFetches(h);
+  h.ctx.restoreFromBackup('plant.json', target);
+  assert.ok(h.db[target].projects.p9);
+  assert.equal(h.db[target].receiptPhotos, undefined);
+  assert.equal(h.fetches.some(item => item.url.indexOf('receiptPhotos') >= 0), false);
+  const diffHost = createHarness();
+  plant(diffHost, 'plant.json', {
+    format: 'firestore-rest-v1', date: '2026-11-16', createdAt: '2026-11-16T11:00:00.000Z',
+    documents: [doc('projects', 'p9', { name: str('Q') }), doc('receiptPhotos', 'r9', { bytes: num(1) })],
+  });
+  diffHost.ctx.dryRunRestoreDiff('plant.json', target);
+  assert.equal(diffHost.fetches.some(item => item.url.indexOf('receiptPhotos') >= 0), false);
+});
+
+test('T-R12 the daily file counts the 15 v88 collections and laborReviews is incremental', () => {
+  const h = createHarness();
+  h.put(LIVE, 'projects', 'p1', { name: str('P') });
+  h.put(LIVE, 'advanceCaps', 'c1', { cap: num(1) });
+  h.put(LIVE, 'laborReviews', 'r1', { createdAtServer: ts('2026-11-08T00:00:00.000Z') });
+  h.ctx.dailyBackup();
+  const counts = readFile(h, filesNamed(h, 'backup-2026-11-16.json.gz')[0]).counts;
+  assert.deepEqual(Object.keys(counts).sort(), SEED.slice().sort());
+  SEED.forEach(name => {
+    const expected = name === 'projects' || name === 'advanceCaps' || name === 'laborReviews' ? 1 : 0;
+    assert.equal(counts[name], expected);
+  });
+  ['receiptSettings', 'receiptMeta', 'receiptUsage', 'receiptPhotos'].forEach(name => {
+    assert.equal(Object.prototype.hasOwnProperty.call(counts, name), false);
+  });
+  h.clock.ms += 1000;
+  h.ctx.incrementalBackup();
+  const body = incrBodies(h)[0];
+  const ids = idsIn([body]);
+  assert.ok(ids.indexOf('r1') >= 0);
+  assert.equal(ids.indexOf('c1'), -1);
+  assert.equal(Object.prototype.hasOwnProperty.call(body.counts, 'advanceCaps'), false);
+  assert.equal(body.counts.laborReviews, 1);
+});
+
+test('T-R13 restore state stays under 8000 bytes and an oversize state is refused', () => {
+  const h = createHarness();
+  for (let i = 0; i < 120; i++) {
+    plant(h, 'incr-2026-11-16T' + String(i).padStart(6, '0') + '.json', {
+      format: 'incr-v1', createdAt: '2026-11-16T13:00:00.000Z', documents: [],
+    });
+  }
+  plant(h, 'backup-2026-11-16.json', {
+    format: 'firestore-rest-v1', date: '2026-11-16', createdAt: '2026-11-16T12:00:00.000Z', documents: [],
+  });
+  h.ctx.CONFIG.maxRunMs = -1;
+  h.ctx.restoreFromBackup('backup-2026-11-16.json', DRILL);
+  const raw = h.props.RESTORE_STATE;
+  assert.ok(raw.length < 8000);
+  assert.throws(() => h.ctx.saveRestoreState_({ blob: 'x'.repeat(8100) }), /8000/);
+  assert.equal(h.props.RESTORE_STATE, raw);
+  assert.throws(() => h.ctx.PropertiesService.getScriptProperties().setProperty('BIG', 'y'.repeat(9001)), /9KB/);
+});
+
+test('T-R14 rotation trashes old copies and keeps the monthly backup', () => {
+  const h = createHarness();
+  const folder = h.ctx.getFolder_();
+  for (let i = 0; i < 420; i++) {
+    h.addFile('backup-' + addDays('2026-11-16', -i) + '.json.gz', '{}');
+  }
+  h.addFile('incr-2026-10-01T000000.json', '{}');
+  h.addFile('incr-2026-11-16T120000.json', '{}');
+  h.addFile('ledger-incr-2026-10-01.json', '{}');
+  h.addFile('ledger-incr-2026-11-16.json', '{}');
+  h.addFile('auth-2026-10-01.json', '{}');
+  h.addFile('auth-2026-11-16.json', '{}');
+  h.addFile('backup-2026-10-01.meta.json', '{}');
+  h.addFile('backup-2026-11-16.meta.json', '{}');
+  const oldDiff = h.addFile('restore-diff-old.json', '{}');
+  oldDiff.setCreatedMs(Date.parse('2026-10-01T00:00:00Z'));
+  h.addFile('restore-diff-new.json', '{}');
+  h.addFile('notes.txt', 'keep');
+  h.ctx.rotate_(folder);
+  const live = new Set(h.files.filter(file => !file.trashed).map(file => file.getName()));
+  const gone = new Set(h.trashed().map(file => file.getName()));
+  assert.equal(live.has('backup-2026-11-16.json.gz'), true);
+  assert.equal(gone.has('backup-2026-10-16.json.gz'), true);
+  assert.equal(live.has('backup-2026-10-01.json.gz'), true);
+  assert.equal(live.has('backup-2025-11-01.json.gz'), true);
+  assert.equal(gone.has('backup-2025-10-01.json.gz'), true);
+  assert.equal(gone.has('incr-2026-10-01T000000.json'), true);
+  assert.equal(live.has('incr-2026-11-16T120000.json'), true);
+  assert.equal(gone.has('ledger-incr-2026-10-01.json'), true);
+  assert.equal(live.has('ledger-incr-2026-11-16.json'), true);
+  assert.equal(gone.has('auth-2026-10-01.json'), true);
+  assert.equal(live.has('auth-2026-11-16.json'), true);
+  assert.equal(gone.has('backup-2026-10-01.meta.json'), true);
+  assert.equal(live.has('backup-2026-11-16.meta.json'), true);
+  assert.equal(gone.has('restore-diff-old.json'), true);
+  assert.equal(live.has('restore-diff-new.json'), true);
+  assert.equal(live.has('notes.txt'), true);
+});
+
+test('T-R15 setupAfterPaste installs one daily trigger and one 6-hour trigger', () => {
+  const h = createHarness();
+  h.ctx.getFolder_();
+  const before = h.files.length;
+  const done = h.ctx.setupAfterPaste();
+  assert.equal(done, h.ctx.MSG.setupDone);
+  assert.ok(h.logs.some(line => line === h.ctx.MSG.setupDone));
+  assert.ok(h.logs.some(line => line === 'bg-r1'));
+  assert.equal(h.files.length, before);
+  assert.equal(h.fetches.some(item => item.url.indexOf(':batchWrite') >= 0 || item.url.indexOf('batchCreate') >= 0), false);
+  const probe = h.fetches.filter(item => item.url.indexOf('batchGet') >= 0);
+  assert.equal(probe.length, 1);
+  assert.equal(probe[0].body.maxResults, 1);
+  h.ctx.setupAfterPaste();
+  const handlers = name => h.triggers.filter(item => item.getHandlerFunction() === name);
+  assert.equal(handlers('dailyBackup').length, 1);
+  assert.equal(handlers('dailyBackup')[0].spec.kind, 'everyDays');
+  assert.equal(handlers('dailyBackup')[0].spec.hour, 3);
+  assert.equal(handlers('incrementalBackup').length, 1);
+  assert.equal(handlers('incrementalBackup')[0].spec.hours, 6);
+});
+
+test('T-R16 the first incremental uses the ledger cursor and reads the other collections once', () => {
+  const h = createHarness();
+  h.props.LEDGER_LAST_TS = '2026-11-10T00:00:00.000Z';
+  h.put(LIVE, 'ledgerEntries', 'old', { createdAtServer: ts('2026-11-01T00:00:00.000Z') });
+  h.put(LIVE, 'ledgerEntries', 'neu', { createdAtServer: ts('2026-11-11T00:00:00.000Z') });
+  h.put(LIVE, 'foremen', 'f1', { createdAtServer: ts('2026-11-01T00:00:00.000Z') });
+  h.put(LIVE, 'foremen', 'f2', { createdAtServer: ts('2026-11-02T00:00:00.000Z') });
+  h.put(LIVE, 'foremanMoves', 'm1', { createdAtServer: ts('2026-11-01T00:00:00.000Z') });
+  h.ctx.incrementalBackup();
+  const first = idsIn(incrBodies(h)).sort();
+  assert.deepEqual(first, ['f1', 'f2', 'm1', 'neu']);
+  h.put(LIVE, 'foremen', 'f3', { createdAtServer: ts('2026-11-03T00:00:00.000Z') });
+  h.clock.ms += 1000;
+  h.ctx.incrementalBackup();
+  const second = incrBodies(h)[1];
+  assert.deepEqual(idsIn([second]), ['f3']);
+
+  const whole = createHarness();
+  whole.put(LIVE, 'ledgerEntries', 'a', { createdAtServer: ts('2026-11-01T00:00:00.000Z') });
+  whole.put(LIVE, 'ledgerEntries', 'b', { createdAtServer: ts('2026-11-02T00:00:00.000Z') });
+  whole.put(LIVE, 'ledgerEntries', 'c', { createdAtServer: ts('2026-11-03T00:00:00.000Z') });
+  whole.ctx.incrementalBackup();
+  assert.deepEqual(idsIn(incrBodies(whole)).sort(), ['a', 'b', 'c']);
+  assert.ok(JSON.parse(whole.props.READS_DAY).incr >= 3);
+});
+
+test('T-R17 a failed roster still writes the sidecar, and the date is Baghdad', () => {
+  function at(iso) {
+    const h = createHarness();
+    h.clock.ms = Date.parse(iso);
+    h.hooks.throwOnBatchGet = true;
+    h.addFile('incr-2026-10-15T000000.json', '{}');
+    h.ctx.dailyBackup();
+    const side = readFile(h, filesNamed(h, 'backup-') .find(file => file.getName().endsWith('.meta.json')));
+    return { h: h, side: side };
+  }
+  const early = at('2026-11-15T23:59:00.000Z');
+  assert.equal(filesNamed(early.h, 'backup-2026-11-16.json.gz').length, 1);
+  assert.equal(early.side.date, '2026-11-16');
+  assert.notEqual(early.side.date, '2026-11-15');
+  assert.equal(early.side.auth, 'failed');
+  assert.equal(early.h.emails.length, 1);
+  assert.equal(early.h.emails[0].body, early.h.ctx.MSG.rosterFailed);
+  assert.equal(early.h.trashed().some(file => file.getName() === 'incr-2026-10-15T000000.json'), true);
+  const later = at('2026-11-16T00:01:00.000Z');
+  assert.equal(later.side.date, '2026-11-16');
+  assert.equal(later.side.auth, 'failed');
+});
+
+test('T-R18 the script has no password field and no later-slice names', () => {
+  const h = createHarness();
+  assert.equal(h.source.indexOf('accounts:update') >= 0, false);
+  assert.equal(h.source.indexOf('receiptSettings') >= 0, false);
+  assert.equal(h.source.indexOf('receiptMeta') >= 0, false);
+  assert.equal(h.source.indexOf('receiptUsage') >= 0, false);
+  assert.equal(h.source.indexOf('photoBackup') >= 0, false);
+  assert.equal(h.source.indexOf('restorePhotos') >= 0, false);
+  assert.equal(h.source.indexOf('bg-r1+receipts') >= 0, false);
+  assert.equal(h.source.match(/scriptVersion:\s*'bg-r1'/g).length, 1);
+  assert.equal(/['"]password['"]\s*:/.test(h.source), false);
+  assert.equal(/['"]rawPassword['"]\s*:/.test(h.source), false);
+  h.put(LIVE, 'projects', 'p1', { name: str('P') });
+  const file = h.ctx.dailyBackup();
+  h.ctx.incrementalBackup();
+  const returned = h.ctx.setupAfterPaste();
+  assert.throws(() => h.ctx.restoreFromBackup('missing.json', DRILL, { sendPasswordResets: true }), /sendPasswordResets is refused by this script/);
+  const bag = [h.logs, h.emails, h.props, returned, file && file.getName()];
+  h.files.forEach(item => {
+    if (item.trashed) return;
+    if (/\.json$/.test(item.getName())) bag.push(readFile(h, item));
+  });
+  h.fetches.forEach(item => bag.push(item.body));
+  bag.forEach(value => assert.equal(badKey(value, new Set()), false));
+});
