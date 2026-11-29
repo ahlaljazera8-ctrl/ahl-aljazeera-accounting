@@ -491,7 +491,10 @@ test('T-R10 a held lock skips the incremental, delays the daily run, and stops a
   assert.equal(daily.length, 1);
   assert.equal(daily[0].spec.kind, 'after');
   assert.equal(daily[0].spec.ms, 600000);
-  assert.throws(() => h.ctx.restoreFromBackup('backup-2026-11-16.json', DRILL), err => err.message === h.ctx.MSG.busy);
+  assert.throws(() => h.ctx.restoreFromBackup('backup-2026-11-16.json', DRILL), err => {
+    const thrown = /** @type {{message?: string}} */ (err);
+    return thrown.message === h.ctx.MSG.busy;
+  });
   assert.equal(h.fetches.length, 0);
 });
 

@@ -56,7 +56,8 @@ function iter(items) {
 function installDate(sandbox, clock) {
   function FakeDate(a, b, c, d, e, f, g) {
     if (!(this instanceof FakeDate)) {
-      return arguments.length ? RealDate.apply(null, arguments) : RealDate(clock.ms);
+      var call = /** @type {any} */ (RealDate);
+      return arguments.length ? call.apply(null, arguments) : call(clock.ms);
     }
     if (arguments.length === 0) return new RealDate(clock.ms);
     if (arguments.length === 1) return new RealDate(a);

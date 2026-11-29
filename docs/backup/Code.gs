@@ -14,17 +14,35 @@ var CONFIG = {
   databaseId: '(default)',
   // v88 top-level collections. Later slices add their own names.
   collections: [
-    'ledgerEntries', 'projects', 'users', 'projectFinance', 'subcontracts',
-    'subcontractTerms', 'subcontractAmendments', 'foremen', 'foremanMoves',
-    'parties', 'agreements', 'accountTxns', 'advanceCaps', 'statementApprovals',
-    'laborReviews'
+    'ledgerEntries',
+    'projects',
+    'users',
+    'projectFinance',
+    'subcontracts',
+    'subcontractTerms',
+    'subcontractAmendments',
+    'foremen',
+    'foremanMoves',
+    'parties',
+    'agreements',
+    'accountTxns',
+    'advanceCaps',
+    'statementApprovals',
+    'laborReviews',
   ],
   excludeCollections: ['receiptPhotos'],
   // Append-only only. advanceCaps is mutable and stays in the daily full.
   incrCollections: [
-    'ledgerEntries', 'foremanMoves', 'foremen', 'subcontracts',
-    'subcontractAmendments', 'parties', 'agreements', 'accountTxns',
-    'statementApprovals', 'laborReviews'
+    'ledgerEntries',
+    'foremanMoves',
+    'foremen',
+    'subcontracts',
+    'subcontractAmendments',
+    'parties',
+    'agreements',
+    'accountTxns',
+    'statementApprovals',
+    'laborReviews',
   ],
   discoverCollections: true,
   includeSubcollections: false,
@@ -45,20 +63,24 @@ var CONFIG = {
   readWarnPerDay: 35000,
   restoreBatchSize: 100,
   restoreConfirmMaxAgeMs: 2 * 60 * 60 * 1000,
-  scriptVersion: 'bg-r1'
+  scriptVersion: 'bg-r1',
 };
 
 // Texts Ameer reads. English keys stay in Logger only.
 var MSG = {
-  folderShared: 'مجلد النسخ الاحتياطي صاير مشارك ويا ناس ثانيين، فما حفظنا قائمة حسابات الدخول. رجّع المجلد خاص بيك بس.',
-  budgetStop: 'النسخة الإضافية اللي كل 6 ساعات وقفت اليوم لأن القراءات وصلت الحد. النسخة اليومية شغالة وما ضاع شي، ترجع تكمل وحدها.',
-  readWarn: 'تنبيه: قراءات اليوم صارت أكثر من 35000 من أصل 50000. النسخ شغال، بس لازم نسوي خطة نخلي النسخة الكاملة أسبوعية.',
+  folderShared:
+    'مجلد النسخ الاحتياطي صاير مشارك ويا ناس ثانيين، فما حفظنا قائمة حسابات الدخول. رجّع المجلد خاص بيك بس.',
+  budgetStop:
+    'النسخة الإضافية اللي كل 6 ساعات وقفت اليوم لأن القراءات وصلت الحد. النسخة اليومية شغالة وما ضاع شي، ترجع تكمل وحدها.',
+  readWarn:
+    'تنبيه: قراءات اليوم صارت أكثر من 35000 من أصل 50000. النسخ شغال، بس لازم نسوي خطة نخلي النسخة الكاملة أسبوعية.',
   liveRefused: 'مرفوض: هذا البرنامج ما يكتب ولا يرجّع أي شي على البيانات الحقيقية. استعمل مشروع تجريبي فارغ.',
   badId: 'مرفوض: اسم المشروع مو صحيح.',
   notEmpty: 'مرفوض: المشروع اللي اخترته بيه بيانات. الإرجاع يصير بس على مشروع فارغ.',
   busy: 'أكو شغلة نسخ ثانية شغالة هسه، جرّب بعد شوية.',
-  rosterFailed: 'النسخة اليومية انحفظت، بس قائمة حسابات الدخول ما انحفظت. شغّل أمر الإعداد مرة وحدة ووافق على الصلاحيات.',
-  setupDone: 'الإعداد خلص.'
+  rosterFailed:
+    'النسخة اليومية انحفظت، بس قائمة حسابات الدخول ما انحفظت. شغّل أمر الإعداد مرة وحدة ووافق على الصلاحيات.',
+  setupDone: 'الإعداد خلص.',
 };
 
 var BASE = 'https://firestore.googleapis.com/v1/projects/';
@@ -150,13 +172,15 @@ function targetResource_(ct, sourceName) {
 function fetchAny_(url, method, payload, extraHeaders) {
   var headers = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() };
   if (extraHeaders) {
-    Object.keys(extraHeaders).forEach(function (k) { headers[k] = extraHeaders[k]; });
+    Object.keys(extraHeaders).forEach(function (k) {
+      headers[k] = extraHeaders[k];
+    });
   }
   var opts = {
     method: method || 'get',
     headers: headers,
     muteHttpExceptions: true,
-    contentType: 'application/json'
+    contentType: 'application/json',
   };
   if (payload != null) opts.payload = JSON.stringify(payload);
   for (var attempt = 0; attempt < 4; attempt++) {
@@ -169,7 +193,11 @@ function fetchAny_(url, method, payload, extraHeaders) {
     }
     var json = null;
     if (text) {
-      try { json = JSON.parse(text); } catch (e) { json = null; }
+      try {
+        json = JSON.parse(text);
+      } catch (e) {
+        json = null;
+      }
     }
     return { code: code, text: text, json: json };
   }
@@ -224,14 +252,15 @@ function budgetAllows_(bucket, nextPage) {
   var day = loadReads_();
   var total = readsTotal_(day);
   if (bucket === 'incr' && day.incr + nextPage > CONFIG.incrBudgetPerDay) return false;
-  if ((bucket === 'incr' || bucket === 'photo' || bucket === 'diff') &&
-      total + nextPage > CONFIG.dayTotalCapPerDay) return false;
+  if ((bucket === 'incr' || bucket === 'photo' || bucket === 'diff') && total + nextPage > CONFIG.dayTotalCapPerDay)
+    return false;
   return true;
 }
 
 function listCollectionIdsAt_(root, bucket) {
   var url = root + ':listCollectionIds';
-  var ids = [], token = null;
+  var ids = [],
+    token = null;
   do {
     var body = { pageSize: 300 };
     if (token) body.pageToken = token;
@@ -249,8 +278,14 @@ function listCollectionIds_(parentPath, bucket) {
 }
 
 function listPage_(collPath, pageToken, bucket) {
-  var url = docsRoot_() + '/' + collPath + '?pageSize=' + CONFIG.pageSize +
-      '&showMissing=false' + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
+  var url =
+    docsRoot_() +
+    '/' +
+    collPath +
+    '?pageSize=' +
+    CONFIG.pageSize +
+    '&showMissing=false' +
+    (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
   var page = fetchJson_(url, 'get');
   var n = (page.documents && page.documents.length) || 0;
   countReads_(bucket || 'full', n);
@@ -343,17 +378,20 @@ function collectionsToBackUp_() {
 
 /** Entry point for the daily trigger. Resumable. Takes the script lock. */
 function dailyBackup() {
-  return withScriptLock_(function () {
-    scheduleContinuation_(10 * 60 * 1000);
-    Logger.log('[busy] ' + MSG.busy);
-  }, function () {
-    try {
-      return runBackup_();
-    } catch (e) {
-      notify_('Firestore backup FAILED ' + today_(), String(e && e.stack || e));
-      throw e;
-    }
-  });
+  return withScriptLock_(
+    function () {
+      scheduleContinuation_(10 * 60 * 1000);
+      Logger.log('[busy] ' + MSG.busy);
+    },
+    function () {
+      try {
+        return runBackup_();
+      } catch (e) {
+        notify_('Firestore backup FAILED ' + today_(), String((e && e.stack) || e));
+        throw e;
+      }
+    },
+  );
 }
 
 function runBackup_() {
@@ -363,7 +401,9 @@ function runBackup_() {
   if (!state || state.date !== today_()) {
     var cols = collectionsToBackUp_();
     var counts = {};
-    cols.forEach(function (c) { counts[c] = 0; });
+    cols.forEach(function (c) {
+      counts[c] = 0;
+    });
     state = { date: today_(), queue: cols, pageToken: null, part: 0, counts: counts, partIds: [] };
     saveState_(state);
   }
@@ -414,7 +454,7 @@ function finishBackup_(folder, state, file, out) {
       auth = exportAuthRoster_(out, state.date);
     }
   } catch (e) {
-    Logger.log('[roster failed] ' + String(e && e.stack || e));
+    Logger.log('[roster failed] ' + String((e && e.stack) || e));
     mailOnce_('roster', 'baghdad', MSG.rosterFailed);
     auth = 'failed';
   }
@@ -422,7 +462,7 @@ function finishBackup_(folder, state, file, out) {
     var side = writeSidecar_(folder, state, out.createdAt, auth);
     file.setDescription(side.text);
   } catch (e2) {
-    Logger.log('[sidecar failed] ' + String(e2 && e2.stack || e2));
+    Logger.log('[sidecar failed] ' + String((e2 && e2.stack) || e2));
   }
   clearState_();
   deleteContinuationTriggers_();
@@ -434,8 +474,11 @@ function finishBackup_(folder, state, file, out) {
 
 function flushPart_(folder, state, buffer) {
   if (!buffer.length) return;
-  var f = folder.createFile('part-' + state.date + '-' + (state.part++) + '.tmp.json',
-      JSON.stringify(buffer), 'application/json');
+  var f = folder.createFile(
+    'part-' + state.date + '-' + state.part++ + '.tmp.json',
+    JSON.stringify(buffer),
+    'application/json',
+  );
   state.partIds.push(f.getId());
   buffer.length = 0;
 }
@@ -445,7 +488,9 @@ function assemble_(folder, state) {
   state.partIds.forEach(function (id) {
     all = all.concat(JSON.parse(DriveApp.getFileById(id).getBlob().getDataAsString()));
   });
-  all = all.filter(function (d) { return !isExcluded_(topOfName_(d.name)); });
+  all = all.filter(function (d) {
+    return !isExcluded_(topOfName_(d.name));
+  });
   var createdAt = new Date().toISOString();
   var out = {
     format: 'firestore-rest-v1',
@@ -456,7 +501,7 @@ function assemble_(folder, state) {
     scriptVersion: CONFIG.scriptVersion,
     excluded: CONFIG.excludeCollections.slice(),
     counts: countsForFile_(state.counts),
-    documents: all
+    documents: all,
   };
   var name = 'backup-' + state.date + '.json';
   var blob = Utilities.newBlob(JSON.stringify(out), 'application/json', name);
@@ -464,7 +509,9 @@ function assemble_(folder, state) {
   var existing = folder.getFilesByName(blob.getName());
   while (existing.hasNext()) existing.next().setTrashed(true);
   var file = folder.createFile(blob);
-  state.partIds.forEach(function (id) { DriveApp.getFileById(id).setTrashed(true); });
+  state.partIds.forEach(function (id) {
+    DriveApp.getFileById(id).setTrashed(true);
+  });
   return { file: file, out: out };
 }
 
@@ -476,7 +523,7 @@ function writeSidecar_(folder, state, createdAt, auth) {
     date: state.date,
     createdAt: createdAt,
     counts: countsForFile_(state.counts),
-    auth: auth
+    auth: auth,
   };
   var text = JSON.stringify(meta);
   var name = 'backup-' + state.date + '.meta.json';
@@ -509,12 +556,16 @@ function otherBackupDay_(name, file) {
 
 /** Keep last keepDaily daily files + first-of-month files. Trashes copies only. */
 function rotate_(folder) {
-  var files = [], it = folder.getFiles();
+  var files = [],
+    it = folder.getFiles();
   while (it.hasNext()) {
-    var f = it.next(), m = /^backup-(\d{4}-\d{2}-\d{2})\.json(\.gz)?$/.exec(f.getName());
+    var f = it.next(),
+      m = /^backup-(\d{4}-\d{2}-\d{2})\.json(\.gz)?$/.exec(f.getName());
     if (m) files.push({ f: f, d: m[1] });
   }
-  files.sort(function (a, b) { return a.d < b.d ? 1 : -1; });
+  files.sort(function (a, b) {
+    return a.d < b.d ? 1 : -1;
+  });
   var monthly = 0;
   files.forEach(function (x, i) {
     if (i < CONFIG.keepDaily) return;
@@ -536,7 +587,10 @@ function rotate_(folder) {
 
 function scheduleContinuation_(delayMs) {
   deleteContinuationTriggers_();
-  ScriptApp.newTrigger('dailyBackup').timeBased().after(delayMs || (60 * 1000)).create();
+  ScriptApp.newTrigger('dailyBackup')
+    .timeBased()
+    .after(delayMs || 60 * 1000)
+    .create();
 }
 function deleteContinuationTriggers_() {
   var dailyId = PropertiesService.getScriptProperties().getProperty('DAILY_TRIGGER_ID');
@@ -570,19 +624,21 @@ function redactAuthRow_(raw) {
   if (raw.displayName) row.displayName = raw.displayName;
   if (raw.providerUserInfo && raw.providerUserInfo.length) {
     row.providerIds = [];
-    raw.providerUserInfo.forEach(function (p) { row.providerIds.push(p.providerId); });
+    raw.providerUserInfo.forEach(function (p) {
+      row.providerIds.push(p.providerId);
+    });
   }
   return row;
 }
 
 function usersFromBackup_(out) {
   var rows = [];
-  (out && out.documents || []).forEach(function (d) {
+  ((out && out.documents) || []).forEach(function (d) {
     if (topOfName_(d.name) !== 'users') return;
     var id = relOf_(d.name).split('/')[1];
     var fields = d.fields || {};
-    var email = fields.email && fields.email.stringValue || '';
-    var displayName = fields.displayName && fields.displayName.stringValue || '';
+    var email = (fields.email && fields.email.stringValue) || '';
+    var displayName = (fields.displayName && fields.displayName.stringValue) || '';
     rows.push({ localId: id, email: email, displayName: displayName });
   });
   return rows;
@@ -598,7 +654,7 @@ function writeAuthFile_(date, source, users) {
     excluded: CONFIG.excludeCollections.slice(),
     date: date,
     createdAt: new Date().toISOString(),
-    users: users
+    users: users,
   };
   var name = 'auth-' + date + '.json';
   var existing = folder.getFilesByName(name);
@@ -618,7 +674,9 @@ function listAuthUsers_() {
     if (res.code === 403) return { forbidden: true, users: [] };
     if (res.code !== 200) throw new Error('HTTP ' + res.code);
     var page = (res.json && res.json.users) || [];
-    page.forEach(function (raw) { users.push(redactAuthRow_(raw)); });
+    page.forEach(function (raw) {
+      users.push(redactAuthRow_(raw));
+    });
     token = res.json && res.json.nextPageToken;
   } while (token);
   return { forbidden: false, users: users };
@@ -636,20 +694,26 @@ function exportAuthRoster_(backupOut, date) {
 }
 
 function exportAuthRoster() {
-  return withScriptLock_(function () { throw new Error(MSG.busy); }, function () {
-    var folder = getFolder_();
-    if (!assertFolderPrivate_(folder)) {
-      mailOnce_('folder', 'baghdad', MSG.folderShared);
-      return 'skipped-folder-shared';
-    }
-    var latest = latestBackupOut_();
-    return exportAuthRoster_(latest, today_());
-  });
+  return withScriptLock_(
+    function () {
+      throw new Error(MSG.busy);
+    },
+    function () {
+      var folder = getFolder_();
+      if (!assertFolderPrivate_(folder)) {
+        mailOnce_('folder', 'baghdad', MSG.folderShared);
+        return 'skipped-folder-shared';
+      }
+      var latest = latestBackupOut_();
+      return exportAuthRoster_(latest, today_());
+    },
+  );
 }
 
 function latestBackupOut_() {
   var folder = getFolder_();
-  var best = null, bestDay = '';
+  var best = null,
+    bestDay = '';
   var it = folder.getFiles();
   while (it.hasNext()) {
     var f = it.next();
@@ -684,19 +748,24 @@ function probeAuth_() {
 }
 
 function setupAfterPaste() {
-  return withScriptLock_(function () { throw new Error(MSG.busy); }, function () {
-    var folder = getFolder_();
-    if (!assertFolderPrivate_(folder)) Logger.log('[folder shared]');
-    installDailyTrigger();
-    installIncrementalTrigger();
-    probeAuth_();
-    Logger.log(CONFIG.scriptVersion);
-    Logger.log(JSON.stringify(CONFIG.excludeCollections));
-    Logger.log(JSON.stringify(CONFIG.collections));
-    Logger.log(JSON.stringify(loadReads_()));
-    Logger.log(MSG.setupDone);
-    return MSG.setupDone;
-  });
+  return withScriptLock_(
+    function () {
+      throw new Error(MSG.busy);
+    },
+    function () {
+      var folder = getFolder_();
+      if (!assertFolderPrivate_(folder)) Logger.log('[folder shared]');
+      installDailyTrigger();
+      installIncrementalTrigger();
+      probeAuth_();
+      Logger.log(CONFIG.scriptVersion);
+      Logger.log(JSON.stringify(CONFIG.excludeCollections));
+      Logger.log(JSON.stringify(CONFIG.collections));
+      Logger.log(JSON.stringify(loadReads_()));
+      Logger.log(MSG.setupDone);
+      return MSG.setupDone;
+    },
+  );
 }
 
 function testBackup() {
@@ -710,8 +779,9 @@ function testBackup() {
   }
   var again = DriveApp.getFileById(file.getId());
   var blob = again.getBlob();
-  var text = CONFIG.gzip ? Utilities.ungzip(blob.setContentType('application/x-gzip')).getDataAsString()
-                         : blob.getDataAsString();
+  var text = CONFIG.gzip
+    ? Utilities.ungzip(blob.setContentType('application/x-gzip')).getDataAsString()
+    : blob.getDataAsString();
   var data = JSON.parse(text);
   var recount = {};
   data.documents.forEach(function (d) {
@@ -739,31 +809,37 @@ function startCursor_(coll, map) {
 }
 
 function queryPage_(coll, cursor, op, startAfterName) {
-  var q = { structuredQuery: {
-    from: [{ collectionId: coll }],
-    orderBy: [
-      { field: { fieldPath: 'createdAtServer' }, direction: 'ASCENDING' },
-      { field: { fieldPath: '__name__' }, direction: 'ASCENDING' }
-    ],
-    limit: CONFIG.pageSize
-  } };
+  var q = {
+    structuredQuery: {
+      from: [{ collectionId: coll }],
+      orderBy: [
+        { field: { fieldPath: 'createdAtServer' }, direction: 'ASCENDING' },
+        { field: { fieldPath: '__name__' }, direction: 'ASCENDING' },
+      ],
+      limit: CONFIG.pageSize,
+    },
+  };
   if (cursor) {
-    q.structuredQuery.where = { fieldFilter: {
-      field: { fieldPath: 'createdAtServer' },
-      op: op,
-      value: { timestampValue: cursor }
-    } };
+    q.structuredQuery.where = {
+      fieldFilter: {
+        field: { fieldPath: 'createdAtServer' },
+        op: op,
+        value: { timestampValue: cursor },
+      },
+    };
   }
   if (startAfterName) {
     q.structuredQuery.startAt = {
       values: [{ timestampValue: cursor }, { referenceValue: startAfterName }],
-      before: false
+      before: false,
     };
   }
   var raw = fetchJson_(docsRoot_() + ':runQuery', 'post', q);
   var docs = [];
   if (Object.prototype.toString.call(raw) === '[object Array]') {
-    raw.forEach(function (row) { if (row && row.document) docs.push(row.document); });
+    raw.forEach(function (row) {
+      if (row && row.document) docs.push(row.document);
+    });
   }
   countReads_('incr', docs.length);
   return docs;
@@ -790,7 +866,10 @@ function readIncrementalCollection_(coll, startCursor) {
   var stopped = false;
   var guard = 0;
   while (guard++ < 10000) {
-    if (!budgetAllows_('incr', CONFIG.pageSize)) { stopped = true; break; }
+    if (!budgetAllows_('incr', CONFIG.pageSize)) {
+      stopped = true;
+      break;
+    }
     var page = queryPage_(coll, cursor, op, startAfter);
     if (!page.length) break;
     page.forEach(function (doc) {
@@ -844,7 +923,10 @@ function runIncremental_() {
     until[coll] = read.saveCursor;
     counts[coll] = read.docs.length;
     all = all.concat(read.docs);
-    if (read.stopped) { stopped = true; break; }
+    if (read.stopped) {
+      stopped = true;
+      break;
+    }
   }
   if (stopped) mailOnce_('budget', 'quota', MSG.budgetStop);
   if (!all.length) {
@@ -860,7 +942,7 @@ function runIncremental_() {
     since: since,
     until: until,
     counts: counts,
-    documents: all
+    documents: all,
   };
   getFolder_().createFile('incr-' + stamp + '.json', JSON.stringify(out), 'application/json');
   Logger.log('Incremental: ' + all.length);
@@ -868,11 +950,14 @@ function runIncremental_() {
 }
 
 function incrementalBackup() {
-  return withScriptLock_(function () {
-    Logger.log('[busy] ' + MSG.busy);
-  }, function () {
-    return runIncremental_();
-  });
+  return withScriptLock_(
+    function () {
+      Logger.log('[busy] ' + MSG.busy);
+    },
+    function () {
+      return runIncremental_();
+    },
+  );
 }
 
 function incrementalLedgerBackup() {
@@ -934,8 +1019,14 @@ function listAllTargetDocs_(ct, coll) {
   var docs = [];
   var token = null;
   do {
-    var url = targetDocsRoot_(ct) + '/' + coll + '?pageSize=' + CONFIG.pageSize +
-        '&showMissing=false' + (token ? '&pageToken=' + encodeURIComponent(token) : '');
+    var url =
+      targetDocsRoot_(ct) +
+      '/' +
+      coll +
+      '?pageSize=' +
+      CONFIG.pageSize +
+      '&showMissing=false' +
+      (token ? '&pageToken=' + encodeURIComponent(token) : '');
     var page = fetchJson_(url, 'get');
     var batch = page.documents || [];
     countReads_('diff', batch.length);
@@ -946,66 +1037,77 @@ function listAllTargetDocs_(ct, coll) {
 }
 
 function dryRunRestoreDiff(fileName, targetProjectId, options) {
-  return withScriptLock_(function () { throw new Error(MSG.busy); }, function () {
-    options = options || {};
-    var ct = checkedTarget_(targetProjectId, { allowLive: true });
-    var loaded = loadBackupByName_(fileName);
-    var cols = options.collections ? normCols_(options.collections) : colsInDocs_(loaded.documents);
-    var docs = filterDocs_(loaded.documents, cols);
-    var estimate = Math.max(1, docs.length + cols.length);
-    if (!budgetAllows_('diff', estimate)) throw new Error('diff skipped: day total cap');
-    var per = {};
-    cols.forEach(function (c) {
-      per[c] = { missing: 0, identical: 0, different: 0, extraOnTarget: 0, missingIds: [], differentIds: [] };
-    });
-    var seen = {};
-    docs.forEach(function (d) {
-      var rel = relOf_(d.name);
-      var top = rel.split('/')[0];
-      if (!per[top]) return;
-      seen[rel] = true;
-      var got = getDoc_(ct, rel);
-      if (!got) {
-        per[top].missing++;
-        per[top].missingIds.push(rel);
-      } else if (JSON.stringify(got.fields || {}) === JSON.stringify(d.fields || {})) {
-        per[top].identical++;
-      } else {
-        per[top].different++;
-        per[top].differentIds.push(rel);
-      }
-    });
-    cols.forEach(function (c) {
-      listAllTargetDocs_(ct, c).forEach(function (d) {
-        var rel = relOf_(d.name);
-        if (!seen[rel]) per[c].extraOnTarget++;
+  return withScriptLock_(
+    function () {
+      throw new Error(MSG.busy);
+    },
+    function () {
+      options = options || {};
+      var ct = checkedTarget_(targetProjectId, { allowLive: true });
+      var loaded = loadBackupByName_(fileName);
+      var cols = options.collections ? normCols_(options.collections) : colsInDocs_(loaded.documents);
+      var docs = filterDocs_(loaded.documents, cols);
+      var estimate = Math.max(1, docs.length + cols.length);
+      if (!budgetAllows_('diff', estimate)) throw new Error('diff skipped: day total cap');
+      var per = {};
+      cols.forEach(function (c) {
+        per[c] = { missing: 0, identical: 0, different: 0, extraOnTarget: 0, missingIds: [], differentIds: [] };
       });
-    });
-    var token = Utilities.getUuid();
-    var createdAt = new Date().toISOString();
-    var report = {
-      format: 'restore-diff-v1',
-      confirmToken: token,
-      targetProjectId: ct.id,
-      fileName: fileName,
-      collections: cols,
-      createdAt: createdAt,
-      perCollection: per
-    };
-    getFolder_().createFile('restore-diff-' + token + '.json', JSON.stringify(report), 'application/json');
-    var counts = {};
-    cols.forEach(function (c) {
-      counts[c] = {
-        missing: per[c].missing, identical: per[c].identical,
-        different: per[c].different, extraOnTarget: per[c].extraOnTarget
+      var seen = {};
+      docs.forEach(function (d) {
+        var rel = relOf_(d.name);
+        var top = rel.split('/')[0];
+        if (!per[top]) return;
+        seen[rel] = true;
+        var got = getDoc_(ct, rel);
+        if (!got) {
+          per[top].missing++;
+          per[top].missingIds.push(rel);
+        } else if (JSON.stringify(got.fields || {}) === JSON.stringify(d.fields || {})) {
+          per[top].identical++;
+        } else {
+          per[top].different++;
+          per[top].differentIds.push(rel);
+        }
+      });
+      cols.forEach(function (c) {
+        listAllTargetDocs_(ct, c).forEach(function (d) {
+          var rel = relOf_(d.name);
+          if (!seen[rel]) per[c].extraOnTarget++;
+        });
+      });
+      var token = Utilities.getUuid();
+      var createdAt = new Date().toISOString();
+      var report = {
+        format: 'restore-diff-v1',
+        confirmToken: token,
+        targetProjectId: ct.id,
+        fileName: fileName,
+        collections: cols,
+        createdAt: createdAt,
+        perCollection: per,
       };
-    });
-    Logger.log('[diff] ' + JSON.stringify(counts));
-    return {
-      confirmToken: token, targetProjectId: ct.id, fileName: fileName,
-      collections: cols.slice(), createdAt: createdAt, perCollection: counts
-    };
-  });
+      getFolder_().createFile('restore-diff-' + token + '.json', JSON.stringify(report), 'application/json');
+      var counts = {};
+      cols.forEach(function (c) {
+        counts[c] = {
+          missing: per[c].missing,
+          identical: per[c].identical,
+          different: per[c].different,
+          extraOnTarget: per[c].extraOnTarget,
+        };
+      });
+      Logger.log('[diff] ' + JSON.stringify(counts));
+      return {
+        confirmToken: token,
+        targetProjectId: ct.id,
+        fileName: fileName,
+        collections: cols.slice(),
+        createdAt: createdAt,
+        perCollection: counts,
+      };
+    },
+  );
 }
 
 function loadConfirm_(token, fileName, ct, collections) {
@@ -1015,7 +1117,8 @@ function loadConfirm_(token, fileName, ct, collections) {
   var report = JSON.parse(it.next().getBlob().getDataAsString());
   if (report.confirmToken !== token) throw new Error('confirm mismatch');
   if (report.fileName !== fileName || report.targetProjectId !== ct.id) throw new Error('confirm mismatch');
-  if (JSON.stringify(report.collections || []) !== JSON.stringify(collections || [])) throw new Error('confirm mismatch');
+  if (JSON.stringify(report.collections || []) !== JSON.stringify(collections || []))
+    throw new Error('confirm mismatch');
   var age = Date.now() - Date.parse(report.createdAt);
   if (!(age >= 0 && age <= CONFIG.restoreConfirmMaxAgeMs)) throw new Error('confirm expired');
   return report;
@@ -1065,7 +1168,10 @@ function batchWrite_(ct, writes) {
   var res = fetchAny_(url, 'post', payload);
   if (res.code !== 200) throw new Error('HTTP ' + res.code + ' ' + url);
   var statuses = (res.json && res.json.status) || [];
-  var created = 0, skipped = 0, overwritten = 0, errorCount = 0;
+  var created = 0,
+    skipped = 0,
+    overwritten = 0,
+    errorCount = 0;
   for (var i = 0; i < deduped.length; i++) {
     var code = (statuses[i] && statuses[i].code) || 0;
     if (code === 0) {
@@ -1092,10 +1198,17 @@ function authBatchCreate_(ct, rows) {
   var res = fetchAny_(url, 'post', { users: clean, allowOverwrite: false });
   if (res.code !== 200) throw new Error('HTTP ' + res.code + ' ' + url);
   var errors = {};
-  ((res.json && res.json.errors) || []).forEach(function (e) { errors[e.index] = e.message || ''; });
-  var created = 0, already = 0, conflicts = 0;
+  ((res.json && res.json.errors) || []).forEach(function (e) {
+    errors[e.index] = e.message || '';
+  });
+  var created = 0,
+    already = 0,
+    conflicts = 0;
   for (var i = 0; i < clean.length; i++) {
-    if (!errors[i]) { created++; continue; }
+    if (!errors[i]) {
+      created++;
+      continue;
+    }
     if (errors[i].indexOf('EMAIL_EXISTS') >= 0) conflicts++;
     else if (errors[i].indexOf('DUPLICATE_LOCAL_ID') >= 0 || errors[i].indexOf('ALREADY_EXISTS') >= 0) already++;
     else throw new Error('auth create failed');
@@ -1120,7 +1233,10 @@ function clearRestoreState_() {
 
 function scheduleRestoreContinuation_() {
   deleteRestoreTriggers_();
-  ScriptApp.newTrigger('restoreContinue').timeBased().after(60 * 1000).create();
+  ScriptApp.newTrigger('restoreContinue')
+    .timeBased()
+    .after(60 * 1000)
+    .create();
 }
 
 function deleteRestoreTriggers_() {
@@ -1130,7 +1246,8 @@ function deleteRestoreTriggers_() {
 }
 
 function listIncrFilesAfter_(folder, backupCreatedAt) {
-  var incr = [], legacy = [];
+  var incr = [],
+    legacy = [];
   var it = folder.getFiles();
   while (it.hasNext()) {
     var f = it.next();
@@ -1142,8 +1259,10 @@ function listIncrFilesAfter_(folder, backupCreatedAt) {
     } else if (/^ledger-incr-\d{4}-\d{2}-\d{2}\.json$/.test(name)) {
       var legacyBody = JSON.parse(f.getBlob().getDataAsString());
       legacy.push({
-        id: f.getId(), name: name, created: f.getDateCreated().getTime(),
-        documents: legacyBody.documents || []
+        id: f.getId(),
+        name: name,
+        created: f.getDateCreated().getTime(),
+        documents: legacyBody.documents || [],
       });
     }
   }
@@ -1154,13 +1273,17 @@ function listIncrFilesAfter_(folder, backupCreatedAt) {
     if (a.id > b.id) return 1;
     return 0;
   });
-  legacy.sort(function (a, b) { return a.created - b.created; });
+  legacy.sort(function (a, b) {
+    return a.created - b.created;
+  });
   return incr.concat(legacy);
 }
 
 function overwriteWrites_(backup, report) {
   var byRel = {};
-  (backup.documents || []).forEach(function (d) { byRel[relOf_(d.name)] = d; });
+  (backup.documents || []).forEach(function (d) {
+    byRel[relOf_(d.name)] = d;
+  });
   var writes = [];
   (report.collections || []).forEach(function (c) {
     var bucket = report.perCollection[c] || { missingIds: [], differentIds: [] };
@@ -1203,8 +1326,14 @@ function restoreLoop_(ct, state) {
     if (state.phase === 'done') {
       clearRestoreState_();
       deleteRestoreTriggers_();
-      Logger.log('Restore done: created=' + state.created + ' alreadyExisted=' + state.skipped +
-          ' overwritten=' + state.overwritten);
+      Logger.log(
+        'Restore done: created=' +
+          state.created +
+          ' alreadyExisted=' +
+          state.skipped +
+          ' overwritten=' +
+          state.overwritten,
+      );
       return state;
     }
     if (Date.now() - started > CONFIG.maxRunMs) {
@@ -1313,55 +1442,72 @@ function newRestoreState_(fileName, data, ct, mode, collections, confirm) {
     overwritten: 0,
     conflicts: 0,
     errorCount: 0,
-    startedAt: new Date().toISOString()
+    startedAt: new Date().toISOString(),
   };
 }
 
 function restoreFromBackup(fileName, targetProjectId, options) {
-  return withScriptLock_(function () { throw new Error(MSG.busy); }, function () {
-    options = options || {};
-    assertNoReset_(options);
-    var mode = options.mode || 'create-only';
-    if (mode !== 'create-only' && mode !== 'overwrite') throw new Error('invalid mode');
-    var ct = checkedTarget_(targetProjectId);
-    if (loadRestoreState_()) throw new Error('restore already in progress');
-    var collections = options.collections ? normCols_(options.collections) : null;
-    if (mode === 'overwrite') {
-      loadConfirm_(options.confirm, fileName, ct, collections);
-    }
-    var data = loadBackupByName_(fileName);
-    if (mode === 'create-only') assertTargetEmpty_(ct);
-    var state = newRestoreState_(fileName, data, ct, mode, collections, options.confirm);
-    saveRestoreState_(state);
-    return restoreLoop_(ct, state);
-  });
+  return withScriptLock_(
+    function () {
+      throw new Error(MSG.busy);
+    },
+    function () {
+      options = options || {};
+      assertNoReset_(options);
+      var mode = options.mode || 'create-only';
+      if (mode !== 'create-only' && mode !== 'overwrite') throw new Error('invalid mode');
+      var ct = checkedTarget_(targetProjectId);
+      if (loadRestoreState_()) throw new Error('restore already in progress');
+      var collections = options.collections ? normCols_(options.collections) : null;
+      if (mode === 'overwrite') {
+        loadConfirm_(options.confirm, fileName, ct, collections);
+      }
+      var data = loadBackupByName_(fileName);
+      if (mode === 'create-only') assertTargetEmpty_(ct);
+      var state = newRestoreState_(fileName, data, ct, mode, collections, options.confirm);
+      saveRestoreState_(state);
+      return restoreLoop_(ct, state);
+    },
+  );
 }
 
 function restoreContinue() {
-  return withScriptLock_(function () { throw new Error(MSG.busy); }, function () {
-    var state = loadRestoreState_();
-    if (!state) throw new Error('no restore in progress');
-    var ct = checkedTarget_(state.targetProjectId);
-    return restoreLoop_(ct, state);
-  });
+  return withScriptLock_(
+    function () {
+      throw new Error(MSG.busy);
+    },
+    function () {
+      var state = loadRestoreState_();
+      if (!state) throw new Error('no restore in progress');
+      var ct = checkedTarget_(state.targetProjectId);
+      return restoreLoop_(ct, state);
+    },
+  );
 }
 
 function restoreAuthRoster(roster, targetProjectId, options) {
-  return withScriptLock_(function () { throw new Error(MSG.busy); }, function () {
-    options = options || {};
-    assertNoReset_(options);
-    var ct = checkedTarget_(targetProjectId);
-    assertAuthEmpty_(ct);
-    var users = (roster && roster.users) || roster || [];
-    var created = 0, skipped = 0, conflicts = 0;
-    for (var i = 0; i < users.length; i += CONFIG.restoreBatchSize) {
-      var slice = users.slice(i, i + CONFIG.restoreBatchSize);
-      var result = authBatchCreate_(ct, slice);
-      created += result.created;
-      skipped += result.alreadyExisted;
-      conflicts += result.conflicts;
-    }
-    Logger.log('Auth restore created=' + created + ' alreadyExisted=' + skipped + ' conflicts=' + conflicts);
-    return { created: created, alreadyExisted: skipped, conflicts: conflicts };
-  });
+  return withScriptLock_(
+    function () {
+      throw new Error(MSG.busy);
+    },
+    function () {
+      options = options || {};
+      assertNoReset_(options);
+      var ct = checkedTarget_(targetProjectId);
+      assertAuthEmpty_(ct);
+      var users = (roster && roster.users) || roster || [];
+      var created = 0,
+        skipped = 0,
+        conflicts = 0;
+      for (var i = 0; i < users.length; i += CONFIG.restoreBatchSize) {
+        var slice = users.slice(i, i + CONFIG.restoreBatchSize);
+        var result = authBatchCreate_(ct, slice);
+        created += result.created;
+        skipped += result.alreadyExisted;
+        conflicts += result.conflicts;
+      }
+      Logger.log('Auth restore created=' + created + ' alreadyExisted=' + skipped + ' conflicts=' + conflicts);
+      return { created: created, alreadyExisted: skipped, conflicts: conflicts };
+    },
+  );
 }
