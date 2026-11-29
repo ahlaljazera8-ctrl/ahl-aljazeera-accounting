@@ -845,19 +845,6 @@ test('T-P3 a photo budget stop keeps the cursor and mails counts once', () => {
   });
   lag.ctx.photoBackup();
   assert.equal(lag.emails.length, 2);
-
-  const reads = createHarness();
-  reads.ctx.CONFIG.pageSize = 10;
-  setReads(reads, { full: 39999, photo: 0 });
-  putPhoto(reads, 'e9', 'p9', 'zz', '2026-11-16T03:00:00.000Z');
-  reads.ctx.photoBackup();
-  assert.deepEqual(jpegNames(reads), []);
-  assert.equal(reads.props.PHOTO_LAST_TS, undefined);
-  assert.equal(reads.emails.length, 1);
-  assert.equal(reads.emails[0].body, 'pending=0');
-  setReads(reads, { full: 0, photo: 0 });
-  reads.ctx.photoBackup();
-  assert.deepEqual(jpegNames(reads), ['e9.jpg']);
 });
 
 test('T-P4 restorePhotos refuses the live id and writes only a matching JPEG', () => {
@@ -929,4 +916,69 @@ test('T-P4 restorePhotos refuses the live id and writes only a matching JPEG', (
   scoped.ctx.restoreFromBackup('backup-2026-11-16.json', 'demo-scoped-target', { collections: ['projects'] });
   assert.equal(scoped.db['demo-scoped-target'].receiptPhotos, undefined);
   assert.equal(scoped.writeLog.some(item => item.name.indexOf('receiptPhotos') >= 0), false);
+});
+
+test('T-R19 the seed is the 17 names when discovery returns nothing', () => {
+  const h = createHarness();
+  h.ctx.CONFIG.discoverCollections = false;
+  h.put(LIVE, 'notes', 'n1', { name: str('N') });
+  h.put(LIVE, 'receiptPhotos', 'r1', { bytes: num(4) });
+  h.put(LIVE, 'receiptUsage', 'total', { bytes: num(4), count: num(1), lastEntryId: str('m1') });
+  h.put(LIVE, 'receiptMeta', 'm1', {
+    projectId: str('p1'), bytes: num(4), createdAtServer: ts('2026-11-08T00:00:00.000Z'),
+  });
+  h.ctx.dailyBackup();
+  assert.equal(h.fetches.some(item => item.url.indexOf('listCollectionIds') >= 0), false);
+  const backup = readFile(h, filesNamed(h, 'backup-2026-11-16.json.gz')[0]);
+  assert.deepEqual(Object.keys(backup.counts).sort(), SEED.slice().sort());
+  assert.equal(backup.counts.receiptUsage, 1);
+  assert.equal(backup.counts.receiptMeta, 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(backup.counts, 'notes'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(backup.counts, 'receiptPhotos'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(backup.counts, 'receiptSettings'), false);
+  assert.equal(backup.documents.some(item => item.name.indexOf('/notes/') >= 0), false);
+  assert.equal(backup.documents.some(item => item.name.indexOf('receiptPhotos') >= 0), false);
+  assert.deepEqual(Array.from(h.ctx.CONFIG.collections).sort(), SEED.slice().sort());
+  assert.equal(Array.from(h.ctx.CONFIG.incrCollections).indexOf('receiptMeta') >= 0, true);
+  assert.equal(Array.from(h.ctx.CONFIG.incrCollections).indexOf('receiptUsage'), -1);
+  assert.deepEqual(Array.from(h.ctx.CONFIG.excludeCollections), ['receiptPhotos']);
+  assert.equal(h.source.indexOf('receiptSettings') >= 0, false);
+  h.clock.ms += 1000;
+  h.ctx.incrementalBackup();
+  const incr = incrBodies(h)[0];
+  assert.equal(incr.counts.receiptMeta, 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(incr.counts, 'receiptUsage'), false);
+  assert.equal(idsIn([incr]).indexOf('total'), -1);
+});
+
+test('T-P5 photoBackup writes a missing JPEG and trashes nothing', () => {
+  const h = createHarness();
+  putPhoto(h, 'e1', 'p1', 'jpeg-one', '2026-11-16T08:00:00.000Z');
+  assert.equal(h.files.some(file => file.getName() === 'e1.jpg'), false);
+  const before = h.driveOps.length;
+  h.ctx.photoBackup();
+  const during = h.driveOps.slice(before);
+  assert.equal(during.some(op => op.op === 'createFile' && op.file === 'e1.jpg'), true);
+  assert.deepEqual(during.filter(op => op.op === 'setTrashed' || op.op === 'trash' || op.op === 'delete'), []);
+  const written = h.files.find(file => file.getName() === 'e1.jpg');
+  assert.ok(written);
+  assert.equal(written.trashed, false);
+  assert.equal(h.fetches.some(item => item.url.indexOf('/receiptPhotos/e1') >= 0), true);
+});
+
+test('T-P6 a day-cap stop before any photo query sends no mail', () => {
+  const h = createHarness();
+  h.ctx.CONFIG.pageSize = 10;
+  setReads(h, { full: 39999, photo: 0 });
+  putPhoto(h, 'e9', 'p9', 'zz', '2026-11-16T03:00:00.000Z');
+  h.ctx.photoBackup();
+  assert.equal(h.fetches.some(item => item.url.indexOf(':runQuery') >= 0), false);
+  assert.equal(h.fetches.some(item => item.url.indexOf('/receiptPhotos/') >= 0), false);
+  assert.deepEqual(jpegNames(h), []);
+  assert.equal(h.props.PHOTO_LAST_TS, undefined);
+  assert.equal(h.emails.length, 0);
+  setReads(h, { full: 0, photo: 0 });
+  h.ctx.photoBackup();
+  assert.deepEqual(jpegNames(h), ['e9.jpg']);
+  assert.equal(h.emails.length, 0);
 });

@@ -47,3 +47,5 @@ Check all of these:
 6. `auth` is `ok` or `users-fallback`. `failed` does not block the books' backup. Run «أمر الإعداد» again and accept the permissions.
 
 Photos must not start while the live marker is only `bg-r1`. That marker excludes `receiptPhotos` and does not copy the JPEGs. This paste is the one that adds the copy. A later paste repeats this compare and the marker check.
+
+`photoBudgetPerDay` is 150 MiB of JPEG bytes per quota day. That figure is a cap chosen in the receipt-photo plan, not an official Apps Script quota. The official quotas page lists no daily UrlFetch bandwidth cap.

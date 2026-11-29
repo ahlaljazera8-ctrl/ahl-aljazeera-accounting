@@ -64,7 +64,9 @@ var CONFIG = {
   // Phones' own pulls are not in this counter.
   dayTotalCapPerDay: 40000,
   readWarnPerDay: 35000,
-  // Bytes copied into AhlAlJazeera-Receipts. 150 MiB/day is about 4.4 GiB/month.
+  // Plan-chosen cap for bytes copied into AhlAlJazeera-Receipts: 150 MiB/day,
+  // about 4.4 GiB/month. Not an Apps Script quota. The official quotas page
+  // lists no daily UrlFetch bandwidth cap.
   photoBudgetPerDay: 150 * 1024 * 1024,
   restoreBatchSize: 100,
   restoreConfirmMaxAgeMs: 2 * 60 * 60 * 1000,
@@ -655,7 +657,8 @@ function photoBackup() {
     cursor = lastTs;
     startAfter = lastName;
   }
-  if (stopped) mailOnce_('photo-budget', 'quota', 'pending=' + pending);
+  // A stop before a page is read does not know the remainder, so pending=0 is not mailed.
+  if (stopped && pending > 0) mailOnce_('photo-budget', 'quota', 'pending=' + pending);
   if (stopped && lagIso) {
     var behind = daysBetween_(baghdadDayOf_(lagIso), today_());
     if (behind > 3) mailOnce_('photo-lag', 'baghdad', 'pending=' + pending + ' days=' + behind);

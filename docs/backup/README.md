@@ -36,7 +36,7 @@ The sidecar gains `photoBackup`, and that object has only `pending` and `cursorD
 
 `restorePhotos(target)` runs after the Auth phase. It writes only `receiptPhotos/{id}`, create-only, and only when the Drive JPEG exists and its size equals `meta.bytes`. Anything else is counted and skipped. The writer refuses the live project id.
 
-Photo reads go through the `photo` bucket. Copying stops for the day at the 40,000 read cap or at `photoBudgetPerDay` (150 MiB). The cursor stays where the last finished page left it. One mail goes out per day. A copy that is still more than 3 days behind also sends one mail per Baghdad day. Both mails carry counts only. The Arabic for those two mails is not chosen yet. See the pull request `[OPEN]` list. The eight messages below are unchanged.
+Photo reads go through the `photo` bucket. Copying stops for the day at the 40,000 read cap or at `photoBudgetPerDay` (150 MiB). That 150 MiB figure is a cap chosen in the receipt-photo plan, not an official Apps Script quota. The official quotas page lists no daily UrlFetch bandwidth cap. The cursor stays where the last finished page left it. One mail goes out per day when the stop counted a remainder. A stop before any page is read does not mail, because the remainder is unknown. A copy that is still more than 3 days behind also sends one mail per Baghdad day. Both mails carry counts only. The Arabic for those two mails is not chosen yet. See the pull request `[OPEN]` list. The eight messages below are unchanged.
 
 ## Live project
 
@@ -65,7 +65,7 @@ Rotation trashes copies with `setTrashed(true)`. Drive keeps a trashed file for 
 
 `dayTotalCapPerDay` counts this script's reads. Phones' own pulls are not in that counter. An owner's fresh sign-in costs about as many reads as the document count, and that cost is outside this counter. "Leaves 10,000 for the phones" is only the script's share of the 50,000 quota.
 
-When the daily full has already passed the cap, the 09:00 incremental stops. The 15:00 and 21:00 incrementals have already run, so the gap for new rows is about 12 hours. The daily full still runs. Above 35,000 script reads, one warning mail goes out. Photo copies stop at the same day total, and also at 150 MiB of JPEG bytes in a quota day.
+When the daily full has already passed the cap, the 09:00 incremental stops. The 15:00 and 21:00 incrementals have already run, so the gap for new rows is about 12 hours. The daily full still runs. Above 35,000 script reads, one warning mail goes out. Photo copies stop at the same day total, and also at 150 MiB of JPEG bytes in a quota day. That 150 MiB figure is a cap chosen in the receipt-photo plan, not an official Apps Script quota. The official quotas page lists no daily UrlFetch bandwidth cap.
 
 ## Messages Ameer reads
 
