@@ -991,3 +991,29 @@ test('T-P6 a day-cap stop before any photo query sends no mail', () => {
   assert.deepEqual(jpegNames(h), ['e9.jpg']);
   assert.equal(h.emails.length, 0);
 });
+
+test('T-P7 writeJpeg_ does not trash a JPEG that is already in the folder', () => {
+  const h = createHarness();
+  const root = h.ctx.DriveApp.createFolder('AhlAlJazeera-Receipts');
+  const existing = root.createFolder('p1').createFile(h.ctx.Utilities.newBlob(Buffer.from('already'), 'image/jpeg', 'e1.jpg'));
+  const before = h.driveOps.length;
+  h.ctx.writeJpeg_('p1', 'e1', Array.from(Buffer.from('again')));
+  const during = h.driveOps.slice(before);
+  assert.deepEqual(during.filter(op => op.op === 'setTrashed' || op.op === 'trash' || op.op === 'delete'), []);
+  assert.equal(existing.trashed, false);
+  assert.equal(h.files.filter(file => file.getName() === 'e1.jpg').every(file => !file.trashed), true);
+});
+
+test('T-P8 each photo mail subject and body is the Arabic line', () => {
+  const h = createHarness();
+  h.ctx.CONFIG.photoBudgetPerDay = 0;
+  putPhoto(h, 'old', 'proj-lag', 'abcdef', '2026-11-01T00:00:00.000Z');
+  h.ctx.photoBackup();
+  const budget = 'صور فواتير بانتظار النسخ: 1';
+  const lag = 'صور فواتير بانتظار النسخ: 1 — متأخر منذ 15 أيام';
+  const mails = h.emails.map(mail => ({ subject: mail.subject, body: mail.body }));
+  mails.sort((a, b) => a.body.length - b.body.length);
+  assert.equal(mails.length, 2);
+  assert.deepEqual(mails[0], { subject: budget, body: budget });
+  assert.deepEqual(mails[1], { subject: lag, body: lag });
+});
