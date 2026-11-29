@@ -1956,10 +1956,13 @@ testSeq('source: firestore.rules contains no hashing.sha256, no lockId, and no i
   }
 });
 
-testSeq('source: exactly seven existsAfter calls, on approveLabor rej_ and sup_, approveDeduct rej_ and sup_, rejCreate appr_, supCreate appr_, reviewCreate rev_, and reversalOk laborReview, and exactly four getAfter calls: laborStlCreate, returnAdvanceCreate and revCreate on advanceCaps, and capWrite on the op', () => {
+testSeq('source: exactly seven existsAfter calls, on approveLabor rej_ and sup_, approveDeduct rej_ and sup_, rejCreate appr_, supCreate appr_, reviewCreate rev_, and reversalOk laborReview, and twelve getAfter calls: four on advanceCaps and capWrite, plus eight in the receipt rules', () => {
   const added = RULES.slice(RULES.indexOf('function ownerOk'));
   assert.equal((added.match(/existsAfter\(/g) || []).length, 7);
-  assert.equal((added.match(/getAfter\(/g) || []).length, 4);
+  // The original four stay on the account leaves. Receipt rules add eight:
+  // meta 2, photo 5, usage 1.
+  assert.equal((added.match(/getAfter\(/g) || []).length, 12);
+  assert.equal((RULES.slice(RULES.indexOf('function metaPath')).match(/getAfter\(/g) || []).length, 8);
   assert.match(fnBody(RULES, 'laborStlCreate'), /getAfter\(\/databases\/\$\(database\)\/documents\/advanceCaps\//);
   assert.match(fnBody(RULES, 'returnAdvanceCreate'), /getAfter\(\/databases\/\$\(database\)\/documents\/advanceCaps\//);
   assert.match(fnBody(RULES, 'revCreate'), /getAfter\(\/databases\/\$\(database\)\/documents\/advanceCaps\//);
