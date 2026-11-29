@@ -17,7 +17,22 @@
         { "fieldPath": "projectId", "order": "ASCENDING" },
         { "fieldPath": "createdAtServer", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "receiptMeta",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "entryCreatedBy", "order": "ASCENDING" },
+        { "fieldPath": "projectId", "order": "ASCENDING" },
+        { "fieldPath": "createdAtServer", "order": "ASCENDING" }
+      ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    {
+      "collectionGroup": "receiptPhotos",
+      "fieldPath": "data",
+      "indexes": []
+    }
+  ]
 }

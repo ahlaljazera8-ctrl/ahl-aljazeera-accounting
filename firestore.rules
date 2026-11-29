@@ -1314,5 +1314,66 @@ service cloud.firestore {
       allow create: if reviewCreate();
       allow update, delete: if false;
     }
+
+    function metaPath(id) { return /databases/$(database)/documents/receiptMeta/$(id); }
+    function photoPath(id) { return /databases/$(database)/documents/receiptPhotos/$(id); }
+    function usagePath() { return /databases/$(database)/documents/receiptUsage/total; }
+    function RECEIPT_BUDGET_BYTES() { return 700000000; } // D2
+
+    match /receiptMeta/{entryId} {
+      function d() { return request.resource.data; }
+      allow create: if (isOwner() || isSite())
+        && idOk(entryId) && d().entryId == entryId
+        && d().keys().hasOnly(['entryId','projectId','entryCreatedBy','createdBy','createdByName',
+             'mime','bytes','width','height','sha256','createdAtDevice','createdAtServer','deviceId'])
+        && d().createdBy == request.auth.uid && d().createdAtServer == request.time
+        && (!('createdByName' in d()) || d().createdByName == me().displayName)
+        && d().mime == 'image/jpeg'
+        && d().bytes is int && d().bytes > 0 && d().bytes <= 700000
+        && d().width is int && d().width > 0 && d().width <= 4096
+        && d().height is int && d().height > 0 && d().height <= 4096
+        && d().sha256 is string && d().sha256.matches('^[0-9a-f]{64}$')
+        && d().deviceId is string && d().deviceId.size() > 0 && d().deviceId.size() <= 128
+        && get(entryPath(entryId)).data.projectId == d().projectId // entry must be on the server
+        && get(entryPath(entryId)).data.isReversal == false
+        && get(entryPath(entryId)).data.createdBy == d().entryCreatedBy
+        && exists(projectPath(d().projectId)) // closed project allowed (late receipts)
+        && (isOwner() || (assigned(d().projectId) && d().entryCreatedBy == request.auth.uid))
+        && getAfter(photoPath(entryId)).data.data.size() == d().bytes // pair in the same batch
+        && getAfter(usagePath()).data.lastEntryId == entryId; // counted in the same batch
+      allow read: if isOwner()
+        || (isSite() && assigned(resource.data.projectId) && resource.data.entryCreatedBy == request.auth.uid);
+      allow update: if false;
+      allow delete: if isOwner() && (resource == null || projectGone(resource.data.projectId));
+    }
+
+    match /receiptPhotos/{entryId} {
+      function d() { return request.resource.data; }
+      allow create: if d().keys().hasOnly(['entryId','projectId','createdBy','entryCreatedBy','data'])
+        && d().data is bytes && d().data.size() <= 700000
+        && d().entryId == entryId
+        && d().projectId == getAfter(metaPath(entryId)).data.projectId
+        && d().createdBy == getAfter(metaPath(entryId)).data.createdBy
+        && d().entryCreatedBy == getAfter(metaPath(entryId)).data.entryCreatedBy
+        && d().data.size() == getAfter(metaPath(entryId)).data.bytes
+        && getAfter(usagePath()).data.lastEntryId == entryId;
+      allow read: if isOwner()
+        || (isSite() && assigned(resource.data.projectId) && resource.data.entryCreatedBy == request.auth.uid);
+      allow update: if false;
+      allow delete: if isOwner() && (resource == null || projectGone(resource.data.projectId));
+    }
+
+    match /receiptUsage/{docId} {
+      function d() { return request.resource.data; }
+      allow read: if isOwner() || isSite(); // two numbers and an id, no personal data
+      allow create, update: if docId == 'total' && (isOwner() || isSite())
+        && d().keys().hasOnly(['bytes','count','lastEntryId']) && d().keys().hasAll(['bytes','count','lastEntryId'])
+        && idOk(d().lastEntryId)
+        && d().count == (resource == null ? 0 : resource.data.count) + 1
+        && d().bytes == (resource == null ? 0 : resource.data.bytes) + getAfter(photoPath(d().lastEntryId)).data.data.size()
+        && !exists(photoPath(d().lastEntryId)) // the photo is new in this batch
+        && d().bytes <= RECEIPT_BUDGET_BYTES();
+      allow delete: if false; // the cap never goes down
+    }
   }
 }

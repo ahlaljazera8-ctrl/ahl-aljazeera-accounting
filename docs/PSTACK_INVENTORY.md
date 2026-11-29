@@ -372,3 +372,16 @@ Statuses above stay as they are. This file does not say the app is pstack-compli
 | `principle-subtract-before-you-add`    | `receiptPhotos` stays out of the daily file, the incremental file, the diff, and the ordinary restore list. No settings collection is added. |
 | `feature`                              | `photoBackup` and `restorePhotos` in `docs/backup/Code.gs`. The seed list is 17. Proof is `tests/backup-script.test.js`.                     |
 | `opening-a-pr`                         | One draft pull request against `main`. It waits for Ameer. It does not merge and it does not deploy.                                         |
+
+## Receipt photo rules (receipt-photo S2)
+
+Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». There is no `public/` change, so there is no service-worker bump. Nothing is deployed and `docs/backup/Code.gs` is not pasted. `scriptVersion` stays `bg-r1+receipts-1`. Do not merge. Do not deploy.
+
+| Skill                                        | This pull request                                                                                                                                                                                           |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `principle-prove-it-works`                   | `tests/emulator/receipt-rules.test.js` and T-E0 through T-E8 in `tests/emulator/restore-backup.test.js`. Each rules mutant is killed by a named test.                                                       |
+| `principle-boundary-discipline`              | T-E8 calls `restorePhotos` with the live project id and the script refuses it. The UrlFetch wrapper refuses a non-local host. `GOOGLE_APPLICATION_CREDENTIALS` must be unset.                               |
+| `principle-make-operations-idempotent`       | T-E1 resends a committed batch. The emulator's `exists:false` code is 6, which is in `SKIP_CODES`, so the resent row is skipped. A second `restorePhotos` does not write a second `receiptPhotos` document. |
+| `principle-test-behavior-not-implementation` | The test names are the behaviours: who may write a receipt, which restore is refused, and which photo is stored.                                                                                            |
+| `feature`                                    | `receiptMeta`, `receiptPhotos`, and `receiptUsage` in `firestore.rules`, plus the `receiptMeta` index. Proof is the two new emulator files. `ledgerEntries` is unchanged.                                   |
+| `opening-a-pr`                               | One draft pull request against `main`. It waits for Ameer. It does not merge and it does not deploy.                                                                                                        |
