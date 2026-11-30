@@ -388,22 +388,7 @@ Statuses above stay as they are. This file does not say the app is pstack-compli
 
 ## Receipt photo UI (receipt-photo S3)
 
-Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». `public/` changes, so the service worker is `aj-p0-v89`. The gate `RECEIPTS_ON` stays `false`. `firestore.rules` is not edited. Nothing is deployed and `docs/backup/Code.gs` is not pasted. `scriptVersion` stays `bg-r1+receipts-1`. Do not merge. Do not deploy.
-
-| Skill                                        | This pull request                                                                                                                                                                                        |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `principle-prove-it-works`                   | `tests/receipt-photo.test.js`, `tests/strict-receipt-photo.test.js`, the receipt checks in `tests/browser-check.js`, and `tests/emulator/receipt-sync.test.js`. Each named mutant is killed by a test.   |
-| `principle-boundary-discipline`              | With the gate off, the entry form, the save, and logout do not open or delete `aj-ph-*`. `createdByName` is omitted. The upload is one batch of `receiptMeta`, `receiptPhotos`, and `receiptUsage`.      |
-| `principle-make-operations-idempotent`       | A second send of the same JPEG reads the stored meta. Matching `bytes` and `sha256` mark the row sent and delete the local bytes. Usage stays one row.                                                   |
-| `principle-test-behavior-not-implementation` | The test names are the behaviours: which photo is kept, which string is shown, and which logout is blocked.                                                                                              |
-| `principle-subtract-before-you-add`          | No viewer, no row mark, no reversal link, no attach-later, and no photo on a reversal. Strings 9b and 12c stay out of this slice.                                                                        |
-| `feature`                                    | `public/receipt-photo.js` and `public/receipt-store.js`. The form card, the local queue, and the upload run only while `RECEIPTS_ON` is true. Proof is the three new test files plus the browser checks. |
-| `architect`                                  | The sketch at `c15dcabcd873e4ac85b29ff8e27a349df4317740` was approved before this code.                                                                                                                  |
-| `opening-a-pr`                               | One draft pull request against `main`. It waits for Ameer. It does not merge and it does not deploy.                                                                                                     |
-
-## Receipt photo UI (receipt-photo S3)
-
-Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». `public/` changes, so the service worker is `aj-p0-v89`. The gate `RECEIPTS_ON` stays `false`. `firestore.rules` is not edited. Nothing is deployed and `docs/backup/Code.gs` is not pasted. `scriptVersion` stays `bg-r1+receipts-1`. Do not merge. Do not deploy.
+Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». `public/` changes, so the service worker is `aj-p0-v90`. The gate `RECEIPTS_ON` stays `false`. `firestore.rules` is not edited. Nothing is deployed and `docs/backup/Code.gs` is not pasted. `scriptVersion` stays `bg-r1+receipts-1`. Do not merge. Do not deploy.
 
 | Skill                                        | This pull request                                                                                                                                                                                        |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

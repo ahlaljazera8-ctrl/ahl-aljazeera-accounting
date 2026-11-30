@@ -3023,7 +3023,7 @@ let chrome;
         enumerable: true,
         get() { return current; },
         set(api) {
-          if (api && typeof api === 'object') api.RECEIPTS_ON = true;
+          if (api && typeof api.setForTest === 'function') api.setForTest(true);
           current = api;
         },
       });

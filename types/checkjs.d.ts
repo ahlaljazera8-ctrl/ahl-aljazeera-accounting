@@ -371,6 +371,7 @@ interface CompressDeps {
 
 interface ReceiptPhotoApi {
   RECEIPTS_ON: boolean;
+  setForTest(value: boolean): void;
   on(): boolean;
   MSG: Readonly<{
     cardTitle: string;

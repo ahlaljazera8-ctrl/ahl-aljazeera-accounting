@@ -41,7 +41,7 @@ function testSeq(name, fn) {
     await prev;
     try { await fn(); }
     finally {
-      Photo.RECEIPTS_ON = false;
+      Photo.setForTest(false);
       release();
     }
   });
@@ -60,7 +60,7 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  Photo.RECEIPTS_ON = false;
+  Photo.setForTest(false);
   const closing = [];
   for (const fsdb of contexts.values()) {
     const app = /** @type {{ delete?: () => Promise<void> }} */ (/** @type {any} */ (fsdb).app);
@@ -172,7 +172,7 @@ async function seeded(fn) {
   await testEnv.clearFirestore();
   contexts.clear();
   await seed();
-  Photo.RECEIPTS_ON = true;
+  Photo.setForTest(true);
   await fn();
 }
 
@@ -293,7 +293,7 @@ testSeq('createdAtServer on the stored meta is a Firestore Timestamp', () => see
 }));
 
 testSeq('dropProject removes that project’s rows and leaves the other', async () => {
-  Photo.RECEIPTS_ON = true;
+  Photo.setForTest(true);
   const box = memory();
   await box.put(await jpegRow('own-exp', SITE, { projectId: 'p1' }));
   await box.put(await jpegRow('own-p2', SITE, { projectId: 'p2' }));
@@ -325,7 +325,7 @@ testSeq('a 700001-byte payload is never sent', () => seeded(async () => {
 }));
 
 testSeq('kick does zero receipt reads or writes while the gate is off', () => seeded(async () => {
-  Photo.RECEIPTS_ON = false;
+  Photo.setForTest(false);
   const box = memory();
   const orig = box.getAll;
   let reads = 0;

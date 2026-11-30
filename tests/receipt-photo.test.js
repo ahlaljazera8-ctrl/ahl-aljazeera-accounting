@@ -75,10 +75,9 @@ function memory(opts) {
 }
 
 async function withOn(fn) {
-  const prev = Photo.RECEIPTS_ON;
-  Photo.RECEIPTS_ON = true;
+  Photo.setForTest(true);
   try { return await fn(); }
-  finally { Photo.RECEIPTS_ON = prev; }
+  finally { Photo.setForTest(false); }
 }
 
 function encodeAt(sizes, types) {
@@ -207,16 +206,26 @@ test('public/receipt-photo.js ships RECEIPTS_ON = false', () => {
   assert.equal(src.includes('RECEIPTS_ON = true'), false);
 });
 
-test('on() reads the exported RECEIPTS_ON property', () => {
-  const prev = Photo.RECEIPTS_ON;
+test('setting RECEIPTS_ON in a prod-like context leaves on() false', () => {
+  Photo.setForTest(false);
   try {
     assert.equal(Photo.on(), false);
     Photo.RECEIPTS_ON = true;
+    assert.equal(Photo.RECEIPTS_ON, false);
+    assert.equal(Photo.on(), false);
+    Photo.setForTest(true);
     assert.equal(Photo.on(), true);
-    Photo.RECEIPTS_ON = false;
+    assert.equal(Photo.RECEIPTS_ON, false);
+    Photo.setForTest(false);
+    assert.equal(Photo.on(), false);
+    /** @type {any} */ (global).location = { hostname: 'ahl-aljazeera.web.app' };
+    Photo.RECEIPTS_ON = true;
+    Photo.setForTest(true);
+    assert.equal(Photo.RECEIPTS_ON, false);
     assert.equal(Photo.on(), false);
   } finally {
-    Photo.RECEIPTS_ON = prev;
+    delete /** @type {any} */ (global).location;
+    Photo.setForTest(false);
   }
 });
 
@@ -466,8 +475,7 @@ function clientContext() {
 }
 
 test('an offline flush still calls kick', async () => {
-  const prev = Photo.RECEIPTS_ON;
-  Photo.RECEIPTS_ON = true;
+  Photo.setForTest(true);
   try {
     const context = clientContext();
     context.navigator.onLine = false;
@@ -479,13 +487,12 @@ test('an offline flush still calls kick', async () => {
     await context.performFlush(context.sessionEpoch, run);
     assert.equal(kicks, 1);
   } finally {
-    Photo.RECEIPTS_ON = prev;
+    Photo.setForTest(false);
   }
 });
 
 test('forgetGoneProjects calls dropProject', async () => {
-  const prev = Photo.RECEIPTS_ON;
-  Photo.RECEIPTS_ON = true;
+  Photo.setForTest(true);
   try {
     const context = clientContext();
     context.deleteRemovedLocalIds = () => Promise.resolve();
@@ -500,13 +507,12 @@ test('forgetGoneProjects calls dropProject', async () => {
     await context.forgetGoneProjects({ uid: 'u-ameer', role: 'owner', active: true }, ['p-gone'], async () => []);
     assert.deepEqual(dropped, ['p-gone']);
   } finally {
-    Photo.RECEIPTS_ON = prev;
+    Photo.setForTest(false);
   }
 });
 
 test('the demo project delete calls dropProject', async () => {
-  const prev = Photo.RECEIPTS_ON;
-  Photo.RECEIPTS_ON = true;
+  Photo.setForTest(true);
   try {
     const context = clientContext();
     context.ReceiptPhoto = Photo;
@@ -542,13 +548,12 @@ test('the demo project delete calls dropProject', async () => {
     await context.deleteProjectNow('p-market');
     assert.deepEqual(dropped, ['p-market']);
   } finally {
-    Photo.RECEIPTS_ON = prev;
+    Photo.setForTest(false);
   }
 });
 
 test('the online project delete calls dropProject', async () => {
-  const prev = Photo.RECEIPTS_ON;
-  Photo.RECEIPTS_ON = true;
+  Photo.setForTest(true);
   try {
     const context = clientContext();
     context.ReceiptPhoto = Photo;
@@ -591,6 +596,48 @@ test('the online project delete calls dropProject', async () => {
     await context.deleteProjectNow('p-market');
     assert.deepEqual(dropped, ['p-market']);
   } finally {
-    Photo.RECEIPTS_ON = prev;
+    Photo.setForTest(false);
+  }
+});
+
+test('gate off: the entry form has no photo card', () => {
+  Photo.setForTest(false);
+  try {
+    const context = clientContext();
+    context.ReceiptPhoto = Photo;
+    context.me = () => ({ uid: 'u-ameer', role: 'owner', active: true });
+    context.demoRole = () => 'owner';
+    context.uuid = () => 'form-id';
+    context.today = () => '2026-11-30';
+    context.deviceId = 'dev';
+    context.location = { hash: '#entry', search: '' };
+    context.document = {
+      addEventListener() {},
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      createElement() { return { dataset: {}, appendChild() {} }; },
+      createElementNS() { return { setAttribute() {} }; },
+      body: { dataset: {}, appendChild() {} },
+      title: '',
+    };
+    context.addEventListener = () => {};
+    context.PeopleDir = { RENDER_ERROR: 'render', TIMEOUT_MS: 1, createLoader() { return { reset() {} }; } };
+    context.set(context.K.projects, [{ id: 'p-school', name: 'مشروع المدرسة', status: 'active' }]);
+    context.set(context.K.entries, []);
+    context.set(context.K.outbox, []);
+    context.set(context.K.foremen, []);
+    context.set(context.K.subcontracts, []);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/render.js'), 'utf8'), context, { filename: 'render.js' });
+    const off = vm.runInContext('views.entry()', context);
+    assert.equal(typeof off, 'string');
+    assert.equal(off.includes('receipt-card'), false);
+    assert.equal(off.includes('receipt-file'), false);
+    assert.equal(off.includes('type="file"'), false);
+    Photo.setForTest(true);
+    const on = vm.runInContext('views.entry()', context);
+    assert.equal(on.includes('id="receipt-card"'), true);
+    assert.equal(on.includes('id="receipt-file"'), true);
+  } finally {
+    Photo.setForTest(false);
   }
 });

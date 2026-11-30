@@ -1,5 +1,5 @@
 // Receipt photo gate, copy, and JPEG ladder. Bytes and upload live in receipt-store.js.
-// RECEIPTS_ON stays false in this file. Tests flip the exported property.
+// RECEIPTS_ON stays false. on() reads that const. setForTest flips it only in Node or on 127.0.0.1.
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -8,6 +8,8 @@
   'use strict';
 
   const RECEIPTS_ON = false;
+  /** @type {boolean} */
+  let testOn = false;
   const TARGET_BYTES = 200 * 1024;
   const HARD_CAP = 700000;
   /** @type {readonly (readonly [number, number])[]} */
@@ -37,23 +39,30 @@
   /** @type {boolean | null} */
   let bitmapOk = null;
 
-  /**
-   * The live export. on() must not close over the const.
-   * @returns {ReceiptPhotoApi | null}
-   */
-  function published() {
-    if (typeof module === 'object' && module.exports && typeof module.exports.on === 'function') {
-      return /** @type {ReceiptPhotoApi} */ (module.exports);
+  function hostAllowsTestFlip() {
+    let hostname = '';
+    let hasHost = false;
+    try {
+      if (typeof location !== 'undefined' && location && typeof location.hostname === 'string') {
+        hasHost = location.hostname.length > 0;
+        hostname = location.hostname;
+      }
+    } catch (e) {
+      hasHost = false;
     }
-    if (typeof self !== 'undefined' && self.ReceiptPhoto && typeof self.ReceiptPhoto.on === 'function') {
-      return self.ReceiptPhoto;
-    }
-    return null;
+    if (hasHost) return hostname === '127.0.0.1';
+    return typeof module === 'object' && !!module && !!module.exports;
+  }
+
+  /** @param {boolean} value */
+  function setForTest(value) {
+    if (!hostAllowsTestFlip()) return;
+    testOn = value === true;
   }
 
   function on() {
-    const live = published();
-    return !!(live && live.RECEIPTS_ON);
+    if (testOn) return true;
+    return RECEIPTS_ON;
   }
 
   /**
@@ -376,7 +385,13 @@
   }
 
   return {
-    RECEIPTS_ON,
+    get RECEIPTS_ON() {
+      return RECEIPTS_ON;
+    },
+    set RECEIPTS_ON(value) {
+      void value;
+    },
+    setForTest,
     on,
     MSG,
     TARGET_BYTES,
