@@ -9,6 +9,8 @@ const pageGlobals = {
   DomSafe: 'readonly',
   AppCheck: 'readonly',
   AJ: 'readonly',
+  ReceiptPhoto: 'readonly',
+  ReceiptStore: 'readonly',
 };
 
 // Empty catches are best-effort cleanup (close a database, kill Chrome, ignore a
@@ -229,6 +231,8 @@ module.exports = [
       'public/dom-safe.js',
       'public/appcheck.js',
       'public/people-dir.js',
+      'public/receipt-photo.js',
+      'public/receipt-store.js',
     ],
     languageOptions: {
       ecmaVersion: 2022,

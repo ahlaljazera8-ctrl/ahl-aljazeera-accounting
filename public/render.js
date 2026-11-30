@@ -20,6 +20,9 @@ const L = window.Ledger, POLICY = L.DEFAULT_POLICY;
  *   listShown: number,
  *   formMsg: string,
  *   formMsgKind: string,
+ *   pendingPhoto: null | { preview?: string, bytes?: Uint8Array, width?: number, height?: number, sha256?: string },
+ *   receiptPill: string,
+ *   receiptNote: string,
  *   personMsg: string,
  *   projectList: string,
  *   confirm: null | { id: string, action: string, step?: number, typed?: string, name?: string },
@@ -37,7 +40,7 @@ const L = window.Ledger, POLICY = L.DEFAULT_POLICY;
  *   projectId?: string,
  * }} ScreenState
  */
-const state = /** @type {ScreenState} */ ({ type: 'materials', amount: 0, amountDraft: '', desc: '', party: '', subcontractId: '', foremanId: '', fmGone: '', fmCarry: false, entrySeen: false, dropForeman: false, formId: uuid(), backStack: [], listProject: '', listShown: 0, formMsg: '', formMsgKind: '', personMsg: '', projectList: 'open', confirm: null, deleteMsg: '', subName: '', subAmount: '', subWork: '', subMsg: '', subFormId: '', amDate: '', amAmount: '', amNote: '', amMsg: '', amFormId: '' });
+const state = /** @type {ScreenState} */ ({ type: 'materials', amount: 0, amountDraft: '', desc: '', party: '', subcontractId: '', foremanId: '', fmGone: '', fmCarry: false, entrySeen: false, dropForeman: false, formId: uuid(), backStack: [], listProject: '', listShown: 0, formMsg: '', formMsgKind: '', pendingPhoto: null, receiptPill: '', receiptNote: '', personMsg: '', projectList: 'open', confirm: null, deleteMsg: '', subName: '', subAmount: '', subWork: '', subMsg: '', subFormId: '', amDate: '', amAmount: '', amNote: '', amMsg: '', amFormId: '' });
 const ENTRY_GONE_MSG = 'هذا المشروع لم يعد موجوداً. لم يُحفظ القيد، اختر مشروعاً ثم احفظ.';
 const ENTRY_ARCHIVED_MSG = 'هذا المشروع مؤرشف. اختر مشروعاً مفتوحاً ثم احفظ.';
 const ENTRY_UNASSIGNED_MSG = 'مشروع غير مسند';
@@ -745,8 +748,8 @@ const views = {
       <div class="card"><div class="step">3 المشروع${u.role === 'site' ? ' (مشاريعي فقط)' : ''}</div><div class="pills">${projects.map(p => window.DomSafe ? DomSafe.projectButton(p.id, p.name, p.id === state.projectId) : `<button class="pill ${p.id === state.projectId ? 'on' : ''}" data-proj="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div></div>
       <textarea id="desc" rows="2" placeholder="ملاحظة (اختياري)">${esc(state.desc || '')}</textarea>
       ${partyBlock}
-      ${foremanBlock}
-      <button class="btn" id="save"${choice.blocked ? ' disabled' : ''}>حفظ</button><div id="msg" class="msg">${state.formMsgKind === 'saved' ? '<span class="pill warn">✓ حُفظ على الهاتف · لم يُرسل بعد</span>' : esc(state.formMsg || '')}</div>
+      ${foremanBlock}${photoCard()}
+      <button class="btn" id="save"${choice.blocked ? ' disabled' : ''}>حفظ</button><div id="msg" class="msg">${formMsgHtml()}</div>
       <div class="note msg">لا يمكن تعديل القيد أو حذفه بعد الحفظ.</div>`;
   },
   projects() {
@@ -1213,6 +1216,11 @@ function manageChoice(c) {
 function confirmDialog() {
   const c = state.confirm;
   if (!c) return '';
+  if (c.action === 'receipt-logout') {
+    const msg = window.ReceiptPhoto && ReceiptPhoto.MSG ? ReceiptPhoto.MSG.logoutBlocked : '';
+    const back = window.ReceiptPhoto && ReceiptPhoto.MSG ? ReceiptPhoto.MSG.back : '';
+    return confirmShell('<p id="receipt-logout-title">' + esc(msg) + '</p><button type="button" class="btn ghost" id="receipt-logout-back">' + esc(back) + '</button>', 'receipt-logout-title');
+  }
   if (c.action === 'manage') return manageChoice(c);
   if (c.action === 'delete') return deleteConfirm(c);
   const ask = c.action === 'restore' ? 'استعادة هذا المشروع؟' : 'أرشفة هذا المشروع؟';
@@ -1255,6 +1263,9 @@ async function deleteProjectNow(id) {
   if (block) { state.deleteMsg = block; render(); return; }
   if (demoRole()) {
     writeCache(window.Sync.dropProjectLocal(cacheSnapshot(), id, { dropPending: true }));
+    if (window.ReceiptPhoto && ReceiptPhoto.on() && window.ReceiptStore) {
+      ReceiptStore.dropProject(id, { uid: u && u.uid }).catch(() => {});
+    }
     state.deleteMsg = '';
     if (location.hash !== '#projects') location.hash = '#projects';
     else render();
@@ -1273,6 +1284,9 @@ async function deleteProjectNow(id) {
     const before = cacheSnapshot();
     const next = window.Sync.dropProjectLocal(before, id, { dropPending: true });
     await writeCache(next, before);
+    if (window.ReceiptPhoto && ReceiptPhoto.on() && window.ReceiptStore) {
+      await ReceiptStore.dropProject(id, { uid: u && u.uid }).catch(() => {});
+    }
     state.deleteMsg = '';
     if (location.hash !== '#projects') location.hash = '#projects';
     else render();
@@ -1353,12 +1367,69 @@ function paintBell() {
   if (note) { note.hidden = true; note.textContent = ''; }
 }
 /** @param {any} text @param {any} [kind] */
+const SAVED_PILL = '<span class="pill warn">✓ حُفظ على الهاتف · لم يُرسل بعد</span>';
+/** @returns {string} */
+function receiptNoteText() {
+  const msg = window.ReceiptPhoto && ReceiptPhoto.MSG;
+  if (!msg || !state.receiptNote) return '';
+  /** @type {Record<string, string>} */
+  const map = {
+    decode: msg.badType,
+    type: msg.badType,
+    cap: msg.tooBig,
+    quota: msg.quota,
+    idb: msg.idb,
+    sync: msg.syncRefused,
+    send: msg.sendRefused,
+    budget: msg.budget,
+  };
+  return map[state.receiptNote] || '';
+}
+/** @returns {string} */
+function formMsgHtml() {
+  const note = receiptNoteText();
+  if (state.formMsgKind === 'saved') {
+    let html = SAVED_PILL;
+    if (state.receiptPill === 'wait' && window.ReceiptPhoto && ReceiptPhoto.MSG) {
+      html += '<span class="pill warn">' + esc(ReceiptPhoto.MSG.waitEntry) + '</span>';
+    }
+    if (note) html += '<span class="note">' + esc(note) + '</span>';
+    return html;
+  }
+  if (note && !state.formMsg) return esc(note);
+  return esc(state.formMsg || '');
+}
+/** @returns {string} */
+function photoCard() {
+  if (!window.ReceiptPhoto || typeof ReceiptPhoto.on !== 'function' || !ReceiptPhoto.on()) return '';
+  const msg = ReceiptPhoto.MSG;
+  const photo = state.pendingPhoto;
+  const preview = photo && typeof photo.preview === 'string' && photo.preview.indexOf('data:image/jpeg') === 0 && photo.preview.indexOf('"') < 0
+    ? '<img alt="" src="' + photo.preview + '">'
+    : '';
+  const remove = preview ? '<button type="button" class="pill" id="receipt-remove">' + esc(msg.remove) + '</button>' : '';
+  return '<div class="card" id="receipt-card"><div class="step">' + esc(msg.cardTitle) + '</div><button type="button" class="pill" id="receipt-add">' + esc(msg.add) + '</button><input type="file" id="receipt-file" accept="image/*" hidden>' + preview + remove + '</div>';
+}
+function showReceiptLogout() {
+  state.confirm = { id: '', action: 'receipt-logout' };
+  render();
+}
+/** @param {string} kind */
+function showReceiptNotice(kind) {
+  if ((location.hash || '').indexOf('#entry') !== 0) return;
+  state.receiptNote = kind || '';
+  if (kind === 'sync' || kind === 'send' || kind === 'budget') state.receiptPill = '';
+  render();
+}
+window.showReceiptLogout = showReceiptLogout;
+window.showReceiptNotice = showReceiptNotice;
+/** @param {any} text @param {any} [kind] */
 function setFormMsg(text, kind) {
   state.formMsg = text || '';
   state.formMsgKind = kind || (text ? 'error' : '');
   const box = $('#msg');
   if (!box) return;
-  if (state.formMsgKind === 'saved') box.innerHTML = '<span class="pill warn">✓ حُفظ على الهاتف · لم يُرسل بعد</span>';
+  if (state.formMsgKind === 'saved') box.innerHTML = formMsgHtml();
   else box.textContent = state.formMsg;
 }
 let lastRouteKey = '';
@@ -1382,9 +1453,12 @@ function renderScreen() {
     state.fmCarry = false;
     state.entrySeen = true;
   } else state.entrySeen = false;
-  if (v !== 'entry') { state.formMsg = ''; state.formMsgKind = ''; state.fmGone = ''; }
+  if (v !== 'entry') { state.formMsg = ''; state.formMsgKind = ''; state.fmGone = ''; state.receiptPill = ''; state.receiptNote = ''; }
   if (v !== 'person') state.personMsg = '';
-  if (!L.can(u, 'owner')) { state.confirm = null; state.projectList = 'open'; }
+  if (!L.can(u, 'owner')) {
+    if (!(state.confirm && state.confirm.action === 'receipt-logout')) state.confirm = null;
+    state.projectList = 'open';
+  }
   if (state.confirm && (state.confirm.action === 'manage' || state.confirm.action === 'delete' || state.confirm.action === 'archive') && v !== 'project') state.confirm = null;
   if (v !== 'project') state.deleteMsg = '';
   if (v !== 'subnew') state.subMsg = '';
@@ -1491,6 +1565,9 @@ document.addEventListener('click', ev => {
   }
   else if (b.id === 'outbox') { bellOpen = !bellOpen; paintBell(); }
   else if (b.id === 'bell-send') { if (demoRole()) sendNow(); else flushRemote({ fromOutside: true }); }
+  else if (b.id === 'receipt-logout-back') { state.confirm = null; render(); }
+  else if (b.id === 'receipt-add') { const input = $('#receipt-file'); if (input) input.click(); }
+  else if (b.id === 'receipt-remove') { state.pendingPhoto = null; state.receiptNote = ''; render(); }
   else if (b.id === 'logout') {
     peopleLoader.reset();
     peopleUid = '';
@@ -1547,8 +1624,12 @@ document.addEventListener('click', ev => {
     if (foremanPick && L.can(u, 'owner') && e.direction === 'expense') e.foremanId = foremanPick;
     const recorded = L.recorderName(u);
     if (recorded) e.createdByName = recorded;
+    /** @type {ScreenState['pendingPhoto'] | undefined} */
+    let photo;
     try {
       commit(e);
+      photo = state.pendingPhoto;
+      state.pendingPhoto = null;
       state.amount = 0; state.amountDraft = ''; state.desc = ''; state.party = ''; state.formId = uuid();
       state.dropForeman = true;
       setFormMsg('حُفظ', 'saved');
@@ -1557,7 +1638,22 @@ document.addEventListener('click', ev => {
       if ($('#amt')) $('#amt').value = '';
       render();
     }
-    catch (err) { b.disabled = false; setFormMsg(/** @type {{ message?: string }} */ (err).message, 'error'); }
+    catch (err) { b.disabled = false; setFormMsg(/** @type {{ message?: string }} */ (err).message, 'error'); return; }
+    if (photo && photo.bytes && typeof e.id === 'string' && window.ReceiptPhoto && ReceiptPhoto.on() && window.ReceiptStore) {
+      const snap = {
+        entryId: e.id,
+        projectId: e.projectId || '',
+        entryCreatedBy: e.createdBy || '',
+        createdAtDevice: typeof e.createdAtDevice === 'number' ? e.createdAtDevice : Date.now(),
+        deviceId: typeof e.deviceId === 'string' ? e.deviceId : '',
+      };
+      const taken = { bytes: photo.bytes, width: photo.width || 0, height: photo.height || 0, sha256: photo.sha256 || '' };
+      Promise.resolve().then(() => ReceiptStore.attachLocal(snap, taken, { uid: u.uid })).then(result => {
+        if ((location.hash || '').indexOf('#entry') !== 0 || state.formMsgKind !== 'saved') return;
+        if (result === 'kept') { state.receiptPill = 'wait'; render(); }
+        else if (result === 'quota' || result === 'idb') { state.receiptPill = ''; state.receiptNote = result; render(); }
+      }).catch(() => {});
+    }
   } else if (b.dataset.rev) {
     const all = get(K.entries, []); const orig = all.find(/** @param {any} x */ x => x.id === b.dataset.rev);
     const reason = prompt('سبب التصحيح:', 'خطأ في الإدخال'); if (!reason) return;
@@ -1646,6 +1742,33 @@ document.addEventListener('click', ev => {
   else if (b.id === 'people-retry') ensureDirectory('retry').then(() => render()).catch(() => render());
   else if (b.id === 'save-sub') saveSubcontract(u, b);
   else if (b.id === 'save-amend') saveAmendment(u, b);
+});
+document.addEventListener('change', ev => {
+  const input = /** @type {HTMLInputElement | null} */ (ev.target);
+  if (!input || input.id !== 'receipt-file') return;
+  if (!window.ReceiptPhoto || !ReceiptPhoto.on()) return;
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  const formId = state.formId;
+  ReceiptPhoto.compress(file).then(result => {
+    if (state.formId !== formId) return;
+    if (!result.ok) {
+      state.pendingPhoto = null;
+      const reason = /** @type {{ reason?: string }} */ (result).reason;
+      state.receiptNote = reason === 'cap' ? 'cap' : 'decode';
+      render();
+      return;
+    }
+    state.pendingPhoto = { preview: result.preview, bytes: result.bytes, width: result.width, height: result.height, sha256: result.sha256 };
+    state.receiptNote = '';
+    render();
+  }).catch(() => {
+    if (state.formId !== formId) return;
+    state.pendingPhoto = null;
+    state.receiptNote = 'decode';
+    render();
+  });
 });
 document.addEventListener('input', ev => {
   const el = /** @type {HTMLInputElement | null} */ (ev.target);

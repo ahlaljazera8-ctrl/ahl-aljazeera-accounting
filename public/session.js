@@ -293,6 +293,15 @@ function logoutUid() {
   }
   return '';
 }
+/** Demo keeps one shared database, so the photo database follows the signed-in user. */
+function receiptLogoutUid() {
+  const named = logoutUid();
+  if (named) return named;
+  try {
+    const user = me();
+    return user && typeof user.uid === 'string' ? user.uid : '';
+  } catch (e) { return ''; }
+}
 async function localSession() {
   if (signOutPending()) return null;
   if (!indexedDB.databases) return null;
@@ -348,7 +357,7 @@ async function outboxEmpty() {
   } catch (e) { return false; }
 }
 /** @type {Record<string, 1>} */
-var SHELL_FILES = { 'index.html':1, 'style.css':1, 'ledger.js':1, 'sync.js':1, 'sync-status.js':1, 'dom-safe.js':1, 'appcheck.js':1, 'firebase-config.js':1, 'session.js':1, 'firebase-client.js':1, 'accounts.js':1, 'accounts-view.js':1, 'accounts-work.js':1, 'accounts-payment.js':1, 'accounts-correct.js':1, 'accounts-statement.js':1, 'accounts-reclass.js':1, 'render.js':1, 'app.js':1, 'manifest.json':1, 'icon.svg':1 };
+var SHELL_FILES = { 'index.html':1, 'style.css':1, 'ledger.js':1, 'sync.js':1, 'sync-status.js':1, 'dom-safe.js':1, 'appcheck.js':1, 'firebase-config.js':1, 'session.js':1, 'firebase-client.js':1, 'accounts.js':1, 'accounts-view.js':1, 'accounts-work.js':1, 'accounts-payment.js':1, 'accounts-correct.js':1, 'accounts-statement.js':1, 'accounts-reclass.js':1, 'receipt-photo.js':1, 'receipt-store.js':1, 'render.js':1, 'app.js':1, 'manifest.json':1, 'icon.svg':1 };
 /**
  * @param {string} raw
  * @returns {boolean}
@@ -411,12 +420,31 @@ async function closeSession(stillBlocked) {
     alert('يوجد تغييرات لم تُرسل. أرسلها أولاً ثم اخرج');
     return false;
   }
+  if (!reason && window.ReceiptPhoto && typeof ReceiptPhoto.on === 'function' && ReceiptPhoto.on() && window.ReceiptStore) {
+    /** @type {boolean | undefined} */
+    let photosBlock;
+    try {
+      photosBlock = await ReceiptStore.unsentBlocksLogout({
+        uid: receiptLogoutUid(),
+        outbox: () => /** @type {string[]} */ (get(K.outbox, []) || []),
+        syncErrors: () => /** @type {Record<string, unknown>} */ (get(K.syncErrors, {}) || {}),
+      });
+    } catch (e) { photosBlock = false; }
+    if (photosBlock) {
+      if (typeof window.showReceiptLogout === 'function') window.showReceiptLogout();
+      return false;
+    }
+  }
   const name = db && db.name;
   markSignOutPending(logoutUid());
   sessionEpoch += 1;
   try {
     await closeUserDb();
     if (!reason && name && name.indexOf('aj-u-') === 0) await deleteDb(name);
+    if (!reason && window.ReceiptPhoto && typeof ReceiptPhoto.on === 'function' && ReceiptPhoto.on()) {
+      const photoUid = receiptLogoutUid();
+      if (photoUid) await deleteDb('aj-ph-' + photoUid);
+    }
     await disposeFirebase(true);
     await clearExtraCaches();
   } catch (e) { /* logout still reaches the login message if a step throws */ }

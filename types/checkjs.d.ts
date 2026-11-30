@@ -293,6 +293,135 @@ interface LedgerEntry {
   [key: string]: unknown;
 }
 
+interface ReceiptMeta {
+  entryId: string;
+  projectId: string;
+  entryCreatedBy: string;
+  createdBy: string;
+  mime: 'image/jpeg';
+  bytes: number;
+  width: number;
+  height: number;
+  sha256: string;
+  createdAtDevice: number;
+  createdAtServer: unknown;
+  deviceId: string;
+}
+
+interface ReceiptLocal {
+  entryId: string;
+  projectId: string;
+  entryCreatedBy: string;
+  createdAtDevice: number;
+  deviceId: string;
+  mime: 'image/jpeg';
+  width: number;
+  height: number;
+  sha256: string;
+  bytes?: ArrayBuffer | Uint8Array;
+  status: 'queued' | 'refused' | 'budget' | 'sent';
+}
+
+interface ReceiptBatch {
+  meta: ReceiptMeta;
+  photo: {
+    entryId: string;
+    projectId: string;
+    createdBy: string;
+    entryCreatedBy: string;
+    data: Uint8Array;
+  };
+  usage: { bytes: number; count: number; lastEntryId: string };
+}
+
+interface ReceiptSnap {
+  entryId: string;
+  projectId: string;
+  entryCreatedBy: string;
+  createdAtDevice: number;
+  deviceId: string;
+}
+
+interface ReceiptStorage {
+  getAll(): Promise<ReceiptLocal[]>;
+  put(row: ReceiptLocal): Promise<void>;
+  dropProject(projectId: string): Promise<void>;
+}
+
+interface ReceiptStoreDeps {
+  uid?: string | (() => string);
+  storage?: ReceiptStorage;
+  estimate?: () => Promise<{ quota?: number; usage?: number }>;
+  commit?: (batch: ReceiptBatch) => Promise<unknown>;
+  readMeta?: (entryId: string) => Promise<{ bytes?: number; sha256?: string } | null>;
+  readUsage?: () => Promise<{ bytes?: number } | null>;
+  outbox?: () => readonly string[];
+  syncErrors?: () => Readonly<Record<string, unknown>>;
+  sessionOpen?: () => boolean;
+  showNotice?: (kind: 'sync' | 'send' | 'budget') => void;
+}
+
+interface CompressDeps {
+  decode?: (file: Blob) => Promise<{ source: CanvasImageSource; width: number; height: number; close?: () => void }>;
+  encode?: (edge: number, quality: number, decoded: { width: number; height: number }) => Promise<Blob>;
+  toBlob?: (canvas: HTMLCanvasElement, type: string, quality: number) => Promise<Blob>;
+  preview?: (blob: Blob) => Promise<string>;
+  createImageBitmap?: (blob: Blob, options?: ImageBitmapOptions) => Promise<ImageBitmap>;
+}
+
+interface ReceiptPhotoApi {
+  RECEIPTS_ON: boolean;
+  on(): boolean;
+  MSG: Readonly<{
+    cardTitle: string;
+    add: string;
+    remove: string;
+    waitEntry: string;
+    syncRefused: string;
+    sendRefused: string;
+    badType: string;
+    tooBig: string;
+    quota: string;
+    idb: string;
+    budget: string;
+    logoutBlocked: string;
+    back: string;
+  }>;
+  TARGET_BYTES: number;
+  HARD_CAP: number;
+  LADDER: readonly (readonly [number, number])[];
+  pickStep(
+    results: readonly { type: string; bytes: number }[],
+  ): { ok: true; index: number } | { ok: false; reason: 'type' | 'cap' | 'continue' };
+  readyToSend(
+    rows: readonly ReceiptLocal[],
+    outbox: readonly string[],
+    syncErrors: Readonly<Record<string, unknown>>,
+  ): { send: string[]; held: string[]; refused: string[] };
+  logoutBlocked(split: { send?: readonly string[]; held?: readonly string[] } | null | undefined): boolean;
+  sha256Hex(bytes: BufferSource): Promise<string>;
+  buildBatch(local: ReceiptLocal, uid: string): ReceiptBatch;
+  compress(
+    file: Blob,
+    deps?: CompressDeps,
+  ): Promise<
+    | { ok: true; bytes: Uint8Array; width: number; height: number; sha256: string; preview: string }
+    | { ok: false; reason: 'decode' | 'type' | 'cap' }
+  >;
+}
+
+interface ReceiptStoreApi {
+  attachLocal(
+    snap: ReceiptSnap,
+    photo: { bytes: Uint8Array; width: number; height: number; sha256: string },
+    deps?: ReceiptStoreDeps,
+  ): Promise<'kept' | 'quota' | 'idb' | 'off'>;
+  kick(deps?: ReceiptStoreDeps): Promise<void>;
+  dropProject(projectId: string, deps?: ReceiptStoreDeps): Promise<void>;
+  unsentBlocksLogout(deps?: ReceiptStoreDeps): Promise<boolean>;
+  commitReceiptBatch(fs: any, db: any, batch: ReceiptBatch): Promise<void>;
+}
+
 interface LedgerSubcontract {
   id?: string;
   projectId?: string;
@@ -1534,6 +1663,10 @@ interface Window {
   SyncStatus: SyncStatusApi;
   DomSafe: DomSafeApi;
   AppCheck: AppCheckApi;
+  ReceiptPhoto?: ReceiptPhotoApi;
+  ReceiptStore?: ReceiptStoreApi;
+  showReceiptLogout?: () => void;
+  showReceiptNotice?: (kind: string) => void;
   ForemenUI: ForemenUiApi;
   PeopleDir: PeopleDirApi;
   AccountsView?: AccountsViewApi;
@@ -1557,6 +1690,8 @@ declare const Sync: Window['Sync'];
 declare const SyncStatus: Window['SyncStatus'];
 declare const DomSafe: DomSafeApi;
 declare const AppCheck: AppCheckApi;
+declare const ReceiptPhoto: ReceiptPhotoApi;
+declare const ReceiptStore: ReceiptStoreApi;
 declare const AccountsView: AccountsViewApi;
 declare const AccountPayment: AccountPaymentApi;
 declare const ForemenUI: ForemenUiApi;

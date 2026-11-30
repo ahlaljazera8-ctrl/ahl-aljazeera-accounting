@@ -41,7 +41,7 @@ test('session.js is a classic script loaded before app.js and precached with the
   assert.ok(sessionAt > 0 && appAt > sessionAt);
   assert.equal(html.includes('type="module"'), false);
   // Q5: next free number at rebase. Date fix is v59 and export is v60, so this pin is v61 and stays renumberable.
-  assert.match(sw, /const VERSION = 'aj-p0-v88'/);
+  assert.match(sw, /const VERSION = 'aj-p0-v89'/);
   assert.match(sw, /\.\/session\.js/);
   assert.match(sw, /'\/session\.js': 1/);
   assert.match(session, /window\.AJ/);
@@ -64,7 +64,7 @@ test('firebase-client.js is a classic script between session.js and app.js and i
   assert.match(sw, /\.\/firebase-client\.js/);
   assert.match(sw, /'\/firebase-client\.js': 1/);
   // Q5: next free number at rebase. Date fix is v59 and export is v60, so this pin is v61 and stays renumberable.
-  assert.match(sw, /const VERSION = 'aj-p0-v88'/);
+  assert.match(sw, /const VERSION = 'aj-p0-v89'/);
   assert.equal(cacheControl('/firebase-client.js'), 'no-cache');
 });
 
@@ -107,9 +107,19 @@ test('render.js is a classic script between firebase-client.js and app.js and is
   assert.equal(src.includes('export '), false);
   assert.match(src, /function render/);
   assert.match(src, /addEventListener\('click'/);
+  assert.match(sw, /\.\/receipt-photo\.js/);
+  assert.match(sw, /'\/receipt-photo\.js': 1/);
+  assert.match(sw, /\.\/receipt-store\.js/);
+  assert.match(sw, /'\/receipt-store\.js': 1/);
+  const sessionSrc = fs.readFileSync(path.join(ROOT, 'public/session.js'), 'utf8');
+  assert.match(sessionSrc, /'receipt-photo\.js':1/);
+  assert.match(sessionSrc, /'receipt-store\.js':1/);
+  const photoAt = html.indexOf('src="receipt-photo.js"');
+  const storeAt = html.indexOf('src="receipt-store.js"');
+  assert.ok(photoAt > accountsReclassAt && storeAt > photoAt && renderAt > storeAt);
   assert.match(sw, /\.\/render\.js/);
   assert.match(sw, /'\/render\.js': 1/);
   // Q5: next free number at rebase. Date fix is v59 and export is v60, so this pin is v61 and stays renumberable.
-  assert.match(sw, /const VERSION = 'aj-p0-v88'/);
+  assert.match(sw, /const VERSION = 'aj-p0-v89'/);
   assert.equal(cacheControl('/render.js'), 'no-cache');
 });
