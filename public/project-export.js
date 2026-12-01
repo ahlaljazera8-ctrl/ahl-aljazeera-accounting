@@ -227,6 +227,8 @@
       const when = dateOf(doc);
       const link = contractOf(doc, ctx);
       const money = moneyOf(doc, ctx);
+      const rejected = markerKind(doc) === 'rej' ? targetDoc(doc, ctx.index) : undefined;
+      const identity = rejected || doc;
       rows.push(finish({
         source: 'contractTxn',
         id: doc.id,
@@ -234,10 +236,10 @@
         dateSource: when.dateSource,
         projectId: ctx.pid,
         projectName: ctx.projectName,
-        person: partyName(text(doc.partyId), ctx),
+        person: partyName(text(identity.partyId), ctx),
         contract: link.contract,
         contractLink: link.contractLink,
-        typeKey: text(doc.purpose) || text(doc.kind),
+        typeKey: text(identity.purpose) || text(identity.kind),
         qty: num(doc.qty),
         amount: num(doc.amount),
         signedAmount: money.signedAmount,

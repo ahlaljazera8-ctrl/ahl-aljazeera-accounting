@@ -309,7 +309,11 @@ test('Diyaa daily contract: in rows and spent, absent from Ledger.toCSV', () => 
 });
 
 test('reversal and reject: markers and dead originals are 0', () => {
-  const built = build(goldenInput());
+  const input = goldenInput();
+  const markerDoc = input.accountTxns.find(row => row.id === 'rej_qtyRej');
+  assert.ok(markerDoc);
+  delete markerDoc.partyId;
+  const built = build(input);
   const original = rowBy(built.rows, 'payRev');
   const marker = rowBy(built.rows, 'rev_payRev');
   assert.equal(original.signedAmount, 0);
@@ -327,6 +331,11 @@ test('reversal and reject: markers and dead originals are 0', () => {
   assert.equal(entryOriginal.statusKeys.includes('entryReversed'), true);
   assert.equal(rowBy(built.rows, 'qtyRej').signedAmount, 0);
   assert.equal(rowBy(built.rows, 'qtyRej').dueEffect, 0);
+  const rejected = rowBy(built.rows, 'rej_qtyRej');
+  const target = rowBy(built.rows, 'qtyRej');
+  assert.equal(rejected.person, target.person);
+  assert.equal(rejected.typeKey, target.typeKey);
+  assert.equal(target.typeKey, 'laborQty');
 });
 
 test('permissions: site user, inactive owner, missing project → null', () => {
@@ -383,6 +392,25 @@ test('filled and empty dates never change dueEffect', () => {
   assert.equal(marker.date, '');
   assert.equal(marker.dateSource, 'none');
   assert.deepEqual(marker.statusKeys, ['revMarker', 'unsent']);
+  const phone = Date.parse('2026-11-20T09:00:00.000Z');
+  const phoneDay = Ledger.baghdadStamp(phone).slice(0, 10);
+  const both = build(goldenInput({
+    entries: [],
+    accountTxns: [
+      txn({ id: 'bothTimes', purpose: 'laborQty', txnDate: null, createdAtServer: server, createdAtDevice: phone }),
+    ],
+    agreements: [],
+    foremanMoves: [],
+    syncErrors: {},
+    outbox: [],
+    legacyCards: [],
+  }));
+  const stamped = rowBy(both.rows, 'bothTimes');
+  assert.notEqual(phoneDay, day);
+  assert.equal(stamped.date, day);
+  assert.equal(stamped.dateSource, 'server');
+  assert.equal(stamped.statusKeys.includes('dateServer'), true);
+  assert.equal(stamped.statusKeys.includes('datePhone'), false);
 });
 
 test('columns T and U, status keys for rej_/revw_/sup_ and the replaced row', () => {
@@ -524,4 +552,15 @@ test('foremen: other-project foreman with custody spending here is listed', () =
   assert.equal(home.spentHere, 0);
   assert.equal(gone, undefined);
   for (const foreman of built.summary.foremen) assert.equal(Object.prototype.hasOwnProperty.call(foreman, 'advances'), false);
+  const netted = build(goldenInput({
+    entries: [
+      entry({ id: 'cust', amount: 5000, foremanId: 'f9', partyName: 'Crew' }),
+      entry({ id: 'custRev', amount: 5000, foremanId: 'f9', isReversal: true, reversesEntryId: 'cust', partyName: 'Crew' }),
+    ],
+    foremen: [{ id: 'f9', name: 'Twin', projectId: 'p2' }],
+    foremanMoves: [],
+  }));
+  const twin = netted.summary.foremen.find(item => item.foremanId === 'f9');
+  assert.ok(twin);
+  assert.equal(twin.spentHere, 0);
 });

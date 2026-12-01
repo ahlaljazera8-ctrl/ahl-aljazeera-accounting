@@ -427,7 +427,7 @@ Statuses above stay as they are. This file does not say the app is pstack-compli
 
 ## Project export PR-1
 
-Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». `public/` changes, so the service worker is `aj-p0-v92`. `firestore.rules` is not edited. Nothing is deployed and `docs/backup/Code.gs` is not pasted. Do not merge. Do not deploy.
+Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». `public/` changes, so the service worker is `aj-p0-v93`. `firestore.rules` is not edited. Nothing is deployed and `docs/backup/Code.gs` is not pasted. Do not merge. Do not deploy.
 
 `public/project-export.js` is a pure builder. `buildProjectExport` returns machine keys. The draft is [#126](https://github.com/ahlaljazera8-ctrl/ahl-aljazeera-accounting/pull/126). It waits for Ameer.
 
