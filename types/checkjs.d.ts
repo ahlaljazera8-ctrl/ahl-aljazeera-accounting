@@ -320,6 +320,9 @@ interface ReceiptLocal {
   sha256: string;
   bytes?: ArrayBuffer | Uint8Array;
   status: 'queued' | 'refused' | 'budget' | 'sent';
+  saveOffered?: boolean;
+  createdBy?: string;
+  createdAtServer?: number | null;
 }
 
 interface ReceiptBatch {
@@ -346,6 +349,17 @@ interface ReceiptStorage {
   getAll(): Promise<ReceiptLocal[]>;
   put(row: ReceiptLocal): Promise<void>;
   dropProject(projectId: string): Promise<void>;
+  readKey?(key: string): Promise<unknown>;
+  writeKey?(key: string, value: unknown): Promise<void>;
+  close?(): void;
+}
+
+interface ReceiptPullUser {
+  uid?: string;
+  role?: string;
+  active?: boolean;
+  displayName?: string;
+  assignedProjectIds?: readonly string[] | null;
 }
 
 interface ReceiptStoreDeps {
@@ -359,6 +373,11 @@ interface ReceiptStoreDeps {
   syncErrors?: () => Readonly<Record<string, unknown>>;
   sessionOpen?: () => boolean;
   showNotice?: (kind: 'sync' | 'send' | 'budget') => void;
+  read?: (
+    spec: ReadSpec,
+  ) =>
+    | Promise<readonly (Partial<ReceiptMeta> & { createdAtServer?: unknown })[]>
+    | readonly (Partial<ReceiptMeta> & { createdAtServer?: unknown })[];
 }
 
 interface CompressDeps {
@@ -387,6 +406,15 @@ interface ReceiptPhotoApi {
     budget: string;
     logoutBlocked: string;
     back: string;
+    view: string;
+    notSent: string;
+    loadFailed: string;
+    onOriginal: string;
+    addLater: string;
+    addedLater: string;
+    savePhone: string;
+    photosLeft: string;
+    detailTitle: string;
   }>;
   TARGET_BYTES: number;
   HARD_CAP: number;
@@ -409,6 +437,44 @@ interface ReceiptPhotoApi {
     | { ok: true; bytes: Uint8Array; width: number; height: number; sha256: string; preview: string }
     | { ok: false; reason: 'decode' | 'type' | 'cap' }
   >;
+  VIEW_BYTES: number;
+  metaReadKey(user: ReceiptPullUser | null | undefined): string;
+  metaReads(
+    user: ReceiptPullUser | null | undefined,
+    watermark: number | null | undefined,
+    readSet: string | null | undefined,
+  ): ReadSpec[];
+  viewUrl(bytes: any): string;
+  rememberView(id: string, bytes: any): string;
+  dropCache(): void;
+  viewHas(id: string): boolean;
+  failedView(): string;
+  isLater(
+    meta: { createdAtDevice?: unknown } | null | undefined,
+    entry: { createdAtDevice?: unknown } | null | undefined,
+  ): boolean;
+  laterName(
+    meta: { createdBy?: string } | null | undefined,
+    viewer: ReceiptPullUser | null | undefined,
+    rows: readonly { uid?: string; displayName?: string }[] | null | undefined,
+  ): string;
+  laterLine(
+    meta: { createdBy?: string; createdAtDevice?: unknown } | null | undefined,
+    entry: { createdAtDevice?: unknown } | null | undefined,
+    viewer: ReceiptPullUser | null | undefined,
+    rows: readonly { uid?: string; displayName?: string }[] | null | undefined,
+    day: string,
+  ): string;
+  attachLaterEligible(
+    entry: { id?: string; isReversal?: boolean; createdBy?: string } | null | undefined,
+    viewer: ReceiptPullUser | null | undefined,
+    known: boolean,
+    syncErrors: Readonly<Record<string, unknown>> | null | undefined,
+  ): boolean;
+  setPhotoIds(ids: readonly string[] | null | undefined): void;
+  hasPhoto(id: string): boolean;
+  clipHtml(id: string): string;
+  leftoverReceipts(ids: readonly string[] | null | undefined): void;
 }
 
 interface ReceiptStoreApi {
@@ -421,6 +487,13 @@ interface ReceiptStoreApi {
   dropProject(projectId: string, deps?: ReceiptStoreDeps): Promise<void>;
   unsentBlocksLogout(deps?: ReceiptStoreDeps): Promise<boolean>;
   commitReceiptBatch(fs: any, db: any, batch: ReceiptBatch): Promise<void>;
+  pullMeta(user: ReceiptPullUser | null | undefined, deps?: ReceiptStoreDeps): Promise<void>;
+  warm(deps?: ReceiptStoreDeps): Promise<void>;
+  noteSaveOffered(entryId: string, deps?: ReceiptStoreDeps): Promise<void>;
+  refusedKeepsDb(deps?: ReceiptStoreDeps): Promise<boolean>;
+  close(uid: string): void;
+  knownRow(id: string): ReceiptLocal | null;
+  watermarkToStore(current: unknown): number | null;
 }
 
 interface LedgerSubcontract {
@@ -746,6 +819,7 @@ interface DeleteFound {
   amendmentIds?: readonly string[] | null;
   termIds?: readonly string[] | null;
   finance?: unknown;
+  receiptIds?: readonly string[] | null;
 }
 
 interface LocalStore {
@@ -1719,6 +1793,7 @@ declare function openDB(name: string): Promise<IDBDatabase>;
 declare function loadAll(): Promise<void>;
 declare function uuid(): string;
 declare function today(): string;
+declare function baghdadDate(ms: number): string;
 declare function demoRole(): string;
 declare function me(): any;
 declare function $(selector: string): any;

@@ -596,7 +596,9 @@ async function createFirebaseClient(mods, generation) {
           await batch.commit();
         }
       };
-      await commit(S.projectDeleteDocs(projectId, {}));
+      const receiptsOn = window.ReceiptPhoto && typeof ReceiptPhoto.on === 'function' && ReceiptPhoto.on();
+      const firstReceipts = receiptsOn ? await listIds('receiptMeta') : [];
+      await commit(S.projectDeleteDocs(projectId, { receiptIds: firstReceipts }));
       for (let pass = 0; pass < 3; pass++) {
         const entryIds = await listIds('ledgerEntries');
         const subcontractIds = await listIds('subcontracts');
@@ -607,14 +609,18 @@ async function createFirebaseClient(mods, generation) {
           if (snap.exists()) termIds.push(sid);
         }
         const fin = await fsMod.getDocFromServer(fsMod.doc(fdb, 'projectFinance', projectId));
+        const receiptIds = receiptsOn ? await listIds('receiptMeta') : [];
         const docs = S.projectDeleteDocs(projectId, {
-          entryIds, subcontractIds, amendmentIds, termIds, finance: fin.exists(),
+          entryIds, subcontractIds, amendmentIds, termIds, finance: fin.exists(), receiptIds,
         }).filter(item => item.collection !== 'projects');
-        if (!docs.length) return;
+        if (!docs.length) break;
         await commit(docs);
       }
       const left = await listIds('ledgerEntries');
       if (left.length) throw new Error('تبقّت قيود');
+      if (receiptsOn && window.ReceiptPhoto && typeof ReceiptPhoto.leftoverReceipts === 'function') {
+        ReceiptPhoto.leftoverReceipts(await listIds('receiptMeta'));
+      }
     },
     /** @param {ReceiptBatch} batch */
     commitReceipt(batch) {
@@ -624,6 +630,26 @@ async function createFirebaseClient(mods, generation) {
     async readReceiptMeta(entryId) {
       const snap = await fsMod.getDocFromServer(fsMod.doc(fdb, 'receiptMeta', entryId));
       return snap.exists() ? snap.data() : null;
+    },
+    /** @param {ReadSpec} spec */
+    async readReceiptSpec(spec) {
+      if (!window.ReceiptPhoto || typeof ReceiptPhoto.on !== 'function' || !ReceiptPhoto.on()) return [];
+      if (!spec || spec.collection !== 'receiptMeta') return [];
+      const col = fsMod.collection(fdb, spec.collection);
+      const clauses = (spec.where || []).map(/** @param {readonly [string, '<' | '<=' | '==' | '!=' | '>=' | '>' | 'array-contains' | 'in' | 'array-contains-any' | 'not-in', unknown]} binding */ ([field, op, value]) => fsMod.where(
+        field, op, field === 'createdAtServer' ? fsMod.Timestamp.fromMillis(/** @type {number} */ (value)) : value));
+      const src = clauses.length ? fsMod.query(col, ...clauses) : col;
+      const snap = await fsMod.getDocsFromServer(src);
+      return snap.docs.map(/** @param {{ data(): ReceiptMeta }} d */ d => d.data());
+    },
+    /** @param {string} entryId */
+    async readReceiptPhoto(entryId) {
+      if (!window.ReceiptPhoto || typeof ReceiptPhoto.on !== 'function' || !ReceiptPhoto.on()) return null;
+      const snap = await fsMod.getDocFromServer(fsMod.doc(fdb, 'receiptPhotos', entryId));
+      if (!snap.exists()) return null;
+      const raw = snap.data().data;
+      if (raw && typeof raw.toUint8Array === 'function') return raw.toUint8Array();
+      return null;
     },
     async readReceiptUsage() {
       const snap = await fsMod.getDocFromServer(fsMod.doc(fdb, 'receiptUsage', 'total'));
@@ -1184,6 +1210,12 @@ async function performFlush(token, run) {
     if (token !== sessionEpoch) return;
     try {
       await fb.pull(live);
+      if (token === sessionEpoch && window.ReceiptPhoto && typeof ReceiptPhoto.on === 'function' && ReceiptPhoto.on() && window.ReceiptStore && typeof ReceiptStore.pullMeta === 'function') {
+        await ReceiptStore.pullMeta(live, {
+          uid: live && live.uid,
+          read: spec => fb.readReceiptSpec(spec),
+        }).catch(() => {});
+      }
       if (token === sessionEpoch) {
         lastSyncAt = Date.now();
         if (!get(K.outbox, []).length) syncNotice = '';

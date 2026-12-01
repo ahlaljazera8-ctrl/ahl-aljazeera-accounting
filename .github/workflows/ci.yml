@@ -71,7 +71,7 @@ jobs:
           pass=$(grep -E '[[:space:]]pass [0-9]+$' "$RUNNER_TEMP/unit.txt" | tail -1 | grep -oE '[0-9]+$' || true)
           fail=$(grep -E '[[:space:]]fail [0-9]+$' "$RUNNER_TEMP/unit.txt" | tail -1 | grep -oE '[0-9]+$' || true)
           echo "unit tests: ${pass:-missing} pass, ${fail:-missing} fail"
-          if [[ "$status" -ne 0 || -z "$pass" || -z "$fail" || "$fail" != "0" || "$pass" -lt 88 ]]; then
+          if [[ "$status" -ne 0 || -z "$pass" || -z "$fail" || "$fail" != "0" || "$pass" -lt 853 ]]; then
             exit 1
           fi
 
@@ -117,7 +117,7 @@ jobs:
           pass=$(printf '%s\n' "$summary" | sed -n 's/.*browser checks: \([0-9][0-9]*\)\/[0-9][0-9]* passed/\1/p')
           fails=$(grep -c '^FAIL ' "$RUNNER_TEMP/browser.txt" || true)
           echo "browser checks: ${pass:-missing} pass, ${fails:-missing} fail"
-          if [[ "$status" -ne 0 || -z "$pass" || "$fails" != "0" || "$pass" -lt 73 ]]; then
+          if [[ "$status" -ne 0 || -z "$pass" || "$fails" != "0" || "$pass" -lt 319 ]]; then
             exit 1
           fi
 
@@ -214,6 +214,6 @@ jobs:
           pass=$(grep -E '[[:space:]]pass [0-9]+$' "$RUNNER_TEMP/emulator.txt" | tail -1 | grep -oE '[0-9]+$' || true)
           fail=$(grep -E '[[:space:]]fail [0-9]+$' "$RUNNER_TEMP/emulator.txt" | tail -1 | grep -oE '[0-9]+$' || true)
           echo "emulator tests: ${pass:-missing} pass, ${fail:-missing} fail"
-          if [[ "$status" -ne 0 || -z "$pass" || -z "$fail" || "$fail" != "0" || "$pass" -lt 351 ]]; then
+          if [[ "$status" -ne 0 || -z "$pass" || -z "$fail" || "$fail" != "0" || "$pass" -lt 361 ]]; then
             exit 1
           fi

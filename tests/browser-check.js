@@ -3490,6 +3490,357 @@ let chrome;
   })()`);
   console.log('synthetic receipt-like compress bytes: ' + JSON.stringify(five));
   check('gate on: five synthetic receipt-like canvases each compress to at most 700000 bytes', Array.isArray(five) && five.length === 5 && five.every(n => n > 0 && n <= 700000));
+  await go(BASE + 'index.html?role=owner#project/p-school');
+  await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+  await sleep(200);
+  const gateOff = await ev(`(async () => {
+    const html = () => (document.querySelector('#main') && document.querySelector('#main').innerHTML) || '';
+    const visibleId = () => {
+      const link = document.querySelector('#main a.entry-open');
+      const href = link ? (link.getAttribute('href') || '') : '';
+      const parts = href.split('/');
+      return parts[parts.length - 1] || '';
+    };
+    ReceiptPhoto.setForTest(false);
+    ReceiptPhoto.setPhotoIds([]);
+    location.hash = '#project/p-school';
+    render();
+    const markId = visibleId();
+    const projectOff = html();
+    location.hash = '#entries/p-school';
+    render();
+    const listOff = html();
+    ReceiptPhoto.setForTest(true);
+    ReceiptPhoto.setPhotoIds([markId]);
+    location.hash = '#project/p-school';
+    render();
+    const projectOn = html();
+    location.hash = '#entries/p-school';
+    render();
+    const listOn = html();
+    ReceiptPhoto.setPhotoIds([]);
+    location.hash = '#project/p-school';
+    render();
+    const projectNone = html();
+    location.hash = '#entries/p-school';
+    render();
+    const listNone = html();
+    ReceiptPhoto.setForTest(false);
+    location.hash = '#project/p-school';
+    render();
+    const projectBack = html();
+    location.hash = '#entries/p-school';
+    render();
+    const listBack = html();
+    location.hash = '#detail/' + markId;
+    render();
+    const detailOff = html();
+    ReceiptPhoto.setForTest(true);
+    render();
+    const detailOn = html();
+    ReceiptPhoto.setForTest(false);
+    render();
+    const detailBack = html();
+    location.hash = '#project/p-school';
+    render();
+    document.querySelector('#manage-project').click();
+    document.querySelector('#choose-delete').click();
+    const sheetOff = document.querySelector('#confirm-dialog').innerHTML;
+    document.querySelector('#confirm-no').click();
+    ReceiptPhoto.setForTest(true);
+    document.querySelector('#manage-project').click();
+    document.querySelector('#choose-delete').click();
+    const sheetOn = document.querySelector('#confirm-dialog').innerHTML;
+    document.querySelector('#confirm-no').click();
+    ReceiptPhoto.setForTest(false);
+    let reads = 0;
+    await ReceiptStore.pullMeta({ uid: me().uid, role: 'owner', active: true }, {
+      uid: me().uid,
+      read() { reads += 1; return []; },
+    });
+    const src = await (await fetch('firebase-client.js')).text();
+    const lists = projectOff === projectBack && listOff === listBack && projectOff === projectNone && listOff === listNone && projectOff.indexOf('receipt-clip') < 0 && listOff.indexOf('receipt-clip') < 0 && projectOn.indexOf('receipt-clip') >= 0 && listOn.indexOf('receipt-clip') >= 0;
+    return {
+      lists,
+      detail: detailOff === detailBack && detailOff.indexOf('receipt-detail') < 0 && detailOn.indexOf('id="receipt-detail"') >= 0,
+      sheet: sheetOff === sheetOn && sheetOff.indexOf('تبقّت صور فواتير') < 0,
+      pull: reads === 0 && src.indexOf("receiptsOn ? await listIds('receiptMeta')") >= 0 && src.indexOf("listIds('receiptPhotos')") < 0,
+    };
+  })()`);
+  check('gate off: both list renderers equal this main', !!(gateOff && gateOff.lists));
+  check('gate off: detail equals this main', !!(gateOff && gateOff.detail));
+  check('gate off: the project-delete sheet equals this main', !!(gateOff && gateOff.sheet));
+  check('gate off: a pull and a deleteProject issue no receiptMeta request', !!(gateOff && gateOff.pull));
+  await go(BASE + 'index.html?role=owner&receipts=1#project/p-school');
+  await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+  await sleep(200);
+  const gateOn = await ev(`(async () => {
+    const uid = me().uid;
+    async function clearPhotos() {
+      await new Promise((ok, no) => {
+        const request = indexedDB.open('aj-ph-' + uid, 1);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos', { keyPath: 'entryId' });
+          if (!db.objectStoreNames.contains('state')) db.createObjectStore('state');
+        };
+        request.onsuccess = () => {
+          const tx = request.result.transaction(['photos', 'state'], 'readwrite');
+          tx.objectStore('photos').clear();
+          tx.objectStore('state').clear();
+          tx.oncomplete = () => { request.result.close(); ok(1); };
+          tx.onerror = () => no(tx.error);
+        };
+        request.onerror = () => no(request.error);
+      });
+      await ReceiptStore.warm({ uid });
+    }
+    async function attach(id) {
+      const bytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+      const sha = await ReceiptPhoto.sha256Hex(bytes);
+      return ReceiptStore.attachLocal({
+        entryId: id, projectId: 'p-school', entryCreatedBy: 'u-ameer', createdAtDevice: Date.now(), deviceId: 'seed',
+      }, { bytes, width: 8, height: 8, sha256: sha }, { uid });
+    }
+    async function putRow(row) {
+      await new Promise((ok, no) => {
+        const request = indexedDB.open('aj-ph-' + uid, 1);
+        request.onsuccess = () => {
+          const tx = request.result.transaction('photos', 'readwrite');
+          tx.objectStore('photos').put(row);
+          tx.oncomplete = () => { request.result.close(); ok(1); };
+          tx.onerror = () => no(tx.error);
+        };
+        request.onerror = () => no(request.error);
+      });
+      await ReceiptStore.warm({ uid });
+    }
+    await clearPhotos();
+    location.hash = '#project/p-school';
+    render();
+    const markLink = document.querySelector('#main a.entry-open');
+    const markHref = markLink ? (markLink.getAttribute('href') || '') : '';
+    const markId = markHref.split('/').pop();
+    ReceiptPhoto.setPhotoIds([markId]);
+    render();
+    const projectClip = document.querySelector('#main').innerHTML.indexOf('receipt-clip') >= 0;
+    location.hash = '#entries/p-school';
+    render();
+    const listClip = document.querySelector('#main').innerHTML.indexOf('receipt-clip') >= 0;
+    ReceiptPhoto.setPhotoIds([]);
+    location.hash = '#project/p-school';
+    render();
+    const projectBare = document.querySelector('#main').innerHTML.indexOf('receipt-clip') < 0;
+    location.hash = '#entries/p-school';
+    render();
+    const listBare = document.querySelector('#main').innerHTML.indexOf('receipt-clip') < 0;
+    const clip = projectClip && listClip && projectBare && listBare;
+    await attach('seed-2');
+    location.hash = '#detail/seed-2';
+    render();
+    const pendingHtml = document.querySelector('#app').innerHTML;
+    const pending = pendingHtml.indexOf('data:image/jpeg;base64,') >= 0 && pendingHtml.indexOf('الصورة لم تُرسل') >= 0;
+    const box = get(K.outbox, []).slice();
+    box.push('seed-2');
+    set(K.outbox, box);
+    render();
+    const held = document.querySelector('#app').innerHTML.indexOf('الصورة تنتظر إرسال القيد') >= 0;
+    set(K.outbox, []);
+    await attach('seed-1');
+    await putRow({
+      entryId: 'seed-1', projectId: 'p-school', entryCreatedBy: 'u-ameer', createdBy: 'u-ameer',
+      createdAtDevice: Date.now(), deviceId: 'seed', width: 8, height: 8, sha256: 'ab'.repeat(32),
+      status: 'refused', bytes: new Uint8Array([4, 5, 6, 7]), mime: 'image/jpeg',
+    });
+    location.hash = '#detail/seed-1';
+    render();
+    const refusedHtml = document.querySelector('#app').innerHTML;
+    const refused = refusedHtml.indexOf('رُفض إرسال الصورة') >= 0 && refusedHtml.indexOf('حفظ الصورة على الهاتف') >= 0;
+    const save = document.querySelector('#receipt-detail a[download]');
+    const saveOk = !!(save && save.getAttribute('download') === 'seed-1.jpg' && (save.getAttribute('href') || '').indexOf('data:image/jpeg;base64,') === 0);
+    await putRow({
+      entryId: 'seed-7', projectId: 'p-market', entryCreatedBy: 'u-ameer', createdBy: 'u-ameer',
+      createdAtDevice: 1, deviceId: 'seed', width: 8, height: 8, sha256: 'ab'.repeat(32),
+      status: 'sent', mime: 'image/jpeg',
+    });
+    location.hash = '#detail/seed-7';
+    render();
+    const realLoad = ensureFirebase;
+    ensureFirebase = () => Promise.reject(new Error('miss'));
+    document.querySelector('#receipt-view').click();
+    let failed = false;
+    for (let i = 0; i < 20; i++) {
+      failed = document.querySelector('#app').innerHTML.indexOf('تعذر تحميل الصورة. حاول لاحقاً') >= 0;
+      if (failed) break;
+      await new Promise(r => setTimeout(r, 25));
+    }
+    ensureFirebase = () => Promise.resolve({ readReceiptPhoto: async () => new Uint8Array([9, 8, 7, 6]) });
+    document.querySelector('#receipt-view').click();
+    let shown = false;
+    for (let i = 0; i < 20; i++) {
+      const img = document.querySelector('#receipt-detail img');
+      shown = !!(img && (img.getAttribute('src') || '').indexOf('data:image/jpeg;base64,') === 0);
+      if (shown) break;
+      await new Promise(r => setTimeout(r, 25));
+    }
+    ensureFirebase = realLoad;
+    await putRow({
+      entryId: 'seed-4', projectId: 'p-school', entryCreatedBy: 'u-ahmed', createdBy: 'u-ameer',
+      createdAtDevice: 1, deviceId: 'seed', width: 8, height: 8, sha256: 'ab'.repeat(32),
+      status: 'sent', mime: 'image/jpeg',
+    });
+    location.hash = '#detail/rev_seed-4';
+    render();
+    const revHtml = document.querySelector('#app').innerHTML;
+    const reversal = revHtml.indexOf('صورة الفاتورة على القيد الأصلي') >= 0 && revHtml.indexOf('إضافة صورة فاتورة') < 0;
+    location.hash = '#detail/seed-9';
+    render();
+    const later = document.querySelector('#receipt-later');
+    const inputOk = !!(later && later.getAttribute('accept') === 'image/*' && !later.hasAttribute('capture') && !later.multiple);
+    async function failWith(compress, attachLocal, needle) {
+      state.receiptDetailNote = '';
+      render();
+      const input = document.querySelector('#receipt-later');
+      const realCompress = ReceiptPhoto.compress;
+      const realAttach = ReceiptStore.attachLocal;
+      ReceiptPhoto.compress = compress;
+      if (attachLocal) ReceiptStore.attachLocal = attachLocal;
+      const file = new File([new Uint8Array([1, 2, 3])], 'a.png', { type: 'image/png' });
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      let text = '';
+      for (let i = 0; i < 20; i++) {
+        text = document.querySelector('#app').innerText || '';
+        if (text.indexOf(needle) >= 0) break;
+        await new Promise(r => setTimeout(r, 25));
+      }
+      ReceiptPhoto.compress = realCompress;
+      ReceiptStore.attachLocal = realAttach;
+      return text;
+    }
+    const capText = await failWith(async () => ({ ok: false, reason: 'cap' }), null, 'الصورة كبيرة حتى بعد الضغط');
+    const typeText = await failWith(async () => { throw new Error('bad'); }, null, 'صيغة الصورة غير مدعومة. صوّرها مرة ثانية');
+    const quotaText = await failWith(async () => ({ ok: true, bytes: new Uint8Array([1]), width: 1, height: 1, sha256: 'ab'.repeat(32) }), async () => 'quota', 'مساحة الهاتف قليلة. القيد ينحفظ بدون صورة');
+    const idbText = await failWith(async () => ({ ok: true, bytes: new Uint8Array([1]), width: 1, height: 1, sha256: 'ab'.repeat(32) }), async () => 'idb', 'تعذر حفظ الصورة على الهاتف');
+    return {
+      clip,
+      pending, held, refused, saveOk, failed, shown, reversal, inputOk,
+      cap: capText.indexOf('الصورة كبيرة حتى بعد الضغط') >= 0,
+      type: typeText.indexOf('صيغة الصورة غير مدعومة. صوّرها مرة ثانية') >= 0,
+      quota: quotaText.indexOf('مساحة الهاتف قليلة. القيد ينحفظ بدون صورة') >= 0,
+      idb: idbText.indexOf('تعذر حفظ الصورة على الهاتف') >= 0,
+    };
+  })()`);
+  check('gate on: 📎 on entryRow and on entryListRow when a photo exists, and on neither when it does not', !!(gateOn && gateOn.clip));
+  check('gate on: pending detail is a data: preview plus 6a', !!(gateOn && gateOn.pending));
+  check('gate on: a held entry shows 6b', !!(gateOn && gateOn.held));
+  check('gate on: refused detail shows 6d and 12b', !!(gateOn && gateOn.refused));
+  check('gate on: a failed read shows 9b', !!(gateOn && gateOn.failed));
+  check('gate on: «عرض الصورة» then shows data:image/jpeg', !!(gateOn && gateOn.shown));
+  check('gate on: a reversal shows 10 and does not show 11a', !!(gateOn && gateOn.reversal));
+  check('gate on: the attach-later input has accept="image/*" and no capture', !!(gateOn && gateOn.inputOk));
+  check('gate on: the 12b anchor has download="<entryId>.jpg" and a data:image/jpeg href', !!(gateOn && gateOn.saveOk));
+  check('gate on: attach-later shows 7b, 7a, 8a, and 8b for cap, bad type, quota, and IndexedDB', !!(gateOn && gateOn.cap && gateOn.type && gateOn.quota && gateOn.idb));
+  const logoutPair = await ev(`(async () => {
+    const uid = me().uid;
+    async function clearPhotos() {
+      await new Promise((ok, no) => {
+        const request = indexedDB.open('aj-ph-' + uid, 1);
+        request.onsuccess = () => {
+          const tx = request.result.transaction(['photos', 'state'], 'readwrite');
+          tx.objectStore('photos').clear();
+          tx.objectStore('state').clear();
+          tx.oncomplete = () => { request.result.close(); ok(1); };
+          tx.onerror = () => no(tx.error);
+        };
+        request.onerror = () => no(request.error);
+      });
+      await ReceiptStore.warm({ uid });
+    }
+    await clearPhotos();
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const sha = await ReceiptPhoto.sha256Hex(bytes);
+    await ReceiptStore.attachLocal({
+      entryId: 'seed-2', projectId: 'p-school', entryCreatedBy: 'u-ameer', createdAtDevice: Date.now(), deviceId: 'seed',
+    }, { bytes, width: 8, height: 8, sha256: sha }, { uid });
+    location.hash = '#home';
+    render();
+    document.querySelector('#logout').click();
+    let blocked = false;
+    for (let i = 0; i < 30; i++) {
+      const title = document.querySelector('#receipt-logout-title');
+      if (title && title.textContent.indexOf('يوجد صور فواتير لم تُرسل. أرسلها أولاً ثم اخرج') >= 0) { blocked = true; break; }
+      await new Promise(r => setTimeout(r, 50));
+    }
+    const back = document.querySelector('#receipt-logout-back');
+    if (back) back.click();
+    await clearPhotos();
+    await new Promise((ok, no) => {
+      const request = indexedDB.open('aj-ph-' + uid, 1);
+      request.onsuccess = () => {
+        const tx = request.result.transaction('photos', 'readwrite');
+        tx.objectStore('photos').put({
+          entryId: 'seed-3', projectId: 'p-school', entryCreatedBy: 'u-ameer', createdBy: 'u-ameer',
+          createdAtDevice: Date.now(), deviceId: 'seed', width: 8, height: 8, sha256: 'ab'.repeat(32),
+          status: 'refused', bytes: new Uint8Array([8, 7, 6, 5]), mime: 'image/jpeg',
+        });
+        tx.oncomplete = () => { request.result.close(); ok(1); };
+        tx.onerror = () => no(tx.error);
+      };
+      request.onerror = () => no(request.error);
+    });
+    await ReceiptStore.warm({ uid });
+    document.querySelector('#logout').click();
+    let login = false;
+    for (let i = 0; i < 40; i++) {
+      const box = document.querySelector('#login');
+      if (box && box.hidden === false) { login = true; break; }
+      await new Promise(r => setTimeout(r, 50));
+    }
+    const names = (await indexedDB.databases()).map(row => row.name);
+    return { blocked, login, kept: names.indexOf('aj-ph-' + uid) >= 0, sheet: !!document.querySelector('#confirm-dialog') };
+  })()`);
+  check('gate on: M10 still shows 12a for a queued photo, and a refused-only phone does not open that sheet', !!(logoutPair && logoutPair.blocked && logoutPair.login && !logoutPair.sheet));
+  await go(BASE + 'index.html?role=owner&receipts=1&s4=keep#detail/seed-3');
+  await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+  await sleep(300);
+  const released = await ev(`(async () => {
+    try {
+      let uid = '';
+      for (let i = 0; i < 40 && !uid; i++) {
+        const user = me();
+        uid = user && user.uid || '';
+        if (!uid) await new Promise(r => setTimeout(r, 50));
+      }
+      if (!uid) return { error: 'no user' };
+      await ReceiptStore.warm({ uid });
+      location.hash = '#detail/seed-3';
+      render();
+      let offered = false;
+      let shown = false;
+      for (let i = 0; i < 30; i++) {
+        shown = (document.querySelector('#main').innerHTML || '').indexOf('حفظ الصورة على الهاتف') >= 0;
+        const row = ReceiptStore.knownRow('seed-3');
+        offered = !!(row && row.saveOffered === true);
+        if (shown && offered) break;
+        await new Promise(r => setTimeout(r, 50));
+      }
+      document.querySelector('#logout').click();
+      let login = false;
+      for (let i = 0; i < 40; i++) {
+        const box = document.querySelector('#login');
+        if (box && box.hidden === false) { login = true; break; }
+        await new Promise(r => setTimeout(r, 50));
+      }
+      const names = (await indexedDB.databases()).map(row => row.name);
+      return { shown, offered, login, gone: names.indexOf('aj-ph-' + uid) < 0 };
+    } catch (e) {
+      return { error: String(e && e.message || e) };
+    }
+  })()`);
+  check('gate on: a normal logout keeps aj-ph-<uid> until the refused detail has shown 12b, and the next normal logout deletes it', !!(logoutPair && logoutPair.kept && released && released.shown && released.offered && released.login && released.gone));
   const p = results.filter(r => r[1]).length; console.log(`browser checks: ${p}/${results.length} passed`);
   ws.close(); chrome.kill(); process.exit(p === results.length ? 0 : 1);
 })().catch(e => { console.error(e); if (chrome) chrome.kill(); process.exit(2); });

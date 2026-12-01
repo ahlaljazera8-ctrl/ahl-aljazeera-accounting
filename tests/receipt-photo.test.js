@@ -24,6 +24,15 @@ const STRINGS = {
   budget: 'مساحة الصور امتلأت. القيد ينحفظ بدون صورة',
   logoutBlocked: 'يوجد صور فواتير لم تُرسل. أرسلها أولاً ثم اخرج',
   back: 'رجوع',
+  view: 'عرض الصورة',
+  notSent: 'الصورة لم تُرسل',
+  loadFailed: 'تعذر تحميل الصورة. حاول لاحقاً',
+  onOriginal: 'صورة الفاتورة على القيد الأصلي',
+  addLater: 'إضافة صورة فاتورة',
+  addedLater: 'أُضيفت لاحقاً بواسطة … بتاريخ …',
+  savePhone: 'حفظ الصورة على الهاتف',
+  photosLeft: 'تبقّت صور فواتير',
+  detailTitle: 'صورة الفاتورة',
 };
 
 function local(over) {
@@ -196,8 +205,10 @@ test('MSG matches the approved STRINGS.md texts byte for byte', () => {
   }
   const values = Object.values(Photo.MSG);
   assert.equal(values.includes('١٨٥ ك.ب'), false);
-  assert.equal(values.includes('تعذر تحميل الصورة. حاول لاحقاً'), false);
-  assert.equal(values.includes('تبقّت صور فواتير'), false);
+  assert.equal(values.includes('تعذر تحميل الصورة. حاول لاحقاً'), true);
+  assert.equal(values.includes('تبقّت صور فواتير'), true);
+  assert.equal(Photo.MSG.addedLater.includes('\u2026'), true);
+  assert.equal(Photo.MSG.addedLater.split('\u2026').length, 3);
 });
 
 test('public/receipt-photo.js ships RECEIPTS_ON = false', () => {
@@ -637,6 +648,243 @@ test('gate off: the entry form has no photo card', () => {
     const on = vm.runInContext('views.entry()', context);
     assert.equal(on.includes('id="receipt-card"'), true);
     assert.equal(on.includes('id="receipt-file"'), true);
+  } finally {
+    Photo.setForTest(false);
+  }
+});
+
+/** @returns {any} */
+function stateBox() {
+  /** @type {Map<string, any>} */
+  const rows = new Map();
+  /** @type {Map<string, unknown>} */
+  const state = new Map();
+  return {
+    async getAll() { return [...rows.values()].map(row => Object.assign({}, row)); },
+    async put(/** @type {any} */ row) {
+      state.set('metaWatermark', Store.watermarkToStore(state.get('metaWatermark')));
+      rows.set(row.entryId, Object.assign({}, row));
+    },
+    async dropProject(/** @type {string} */ projectId) {
+      for (const [id, row] of rows) if (row.projectId === projectId) rows.delete(id);
+    },
+    async readKey(/** @type {string} */ key) { return state.has(key) ? state.get(key) : null; },
+    async writeKey(/** @type {string} */ key, /** @type {unknown} */ value) { state.set(key, value); },
+  };
+}
+
+const META = {
+  projectId: 'p1',
+  entryCreatedBy: 'owner',
+  createdBy: 'owner',
+  createdAtDevice: 10,
+  deviceId: 'dev',
+  width: 8,
+  height: 8,
+  sha256: 'ab'.repeat(32),
+};
+
+test('owner meta pull reads the whole collection, then createdAtServer >= watermark', async () => {
+  Photo.setForTest(true);
+  const box = stateBox();
+  /** @type {any[]} */
+  const seen = [];
+  try {
+    await Store.pullMeta({ role: 'owner', uid: 'owner', active: true }, {
+      uid: 'owner',
+      storage: box,
+      read(spec) {
+        seen.push(spec);
+        return [Object.assign({ entryId: 'a', createdAtServer: { toMillis: () => 100 } }, META)];
+      },
+    });
+    assert.equal(seen.length, 1);
+    assert.deepEqual(seen[0].where, []);
+    assert.equal(await box.readKey('metaWatermark'), 100);
+    await box.put(Object.assign({ entryId: 'local', status: 'queued', bytes: new Uint8Array([1]).buffer }, META));
+    assert.equal(await box.readKey('metaWatermark'), 100);
+    seen.length = 0;
+    await Store.pullMeta({ role: 'owner', uid: 'owner', active: true }, {
+      uid: 'owner',
+      storage: box,
+      read(spec) { seen.push(spec); return []; },
+    });
+    assert.deepEqual(seen[0].where, [['createdAtServer', '>=', 100]]);
+    assert.equal(await box.readKey('metaWatermark'), 100);
+    const source = fs.readFileSync(path.join(ROOT, 'public/receipt-store.js'), 'utf8');
+    assert.equal(source.includes("put(null, 'metaWatermark')"), false);
+  } finally {
+    Photo.setForTest(false);
+  }
+});
+
+test('site meta pull chunks assigned projects by 10 and keeps entryCreatedBy == uid', () => {
+  Photo.setForTest(true);
+  try {
+    const ids = Array.from({ length: 11 }, (_, i) => 'p' + String(i));
+    const user = { role: 'site', uid: 'site', active: true, assignedProjectIds: ids };
+    const specs = Photo.metaReads(user, null, null);
+    assert.equal(specs.length, 2);
+    assert.equal(specs[0].collection, 'receiptMeta');
+    assert.deepEqual(specs[0].where[0], ['entryCreatedBy', '==', 'site']);
+    assert.equal(specs[0].where[1][0], 'projectId');
+    assert.equal(specs[0].where[1][1], 'in');
+    assert.equal(/** @type {string[]} */ (specs[0].where[1][2]).length, 10);
+    assert.equal(/** @type {string[]} */ (specs[1].where[1][2]).length, 1);
+  } finally {
+    Photo.setForTest(false);
+  }
+});
+
+test('a changed site assignment does not keep the old meta watermark', async () => {
+  Photo.setForTest(true);
+  const box = stateBox();
+  const user = { role: 'site', uid: 'site', active: true, assignedProjectIds: ['p0'] };
+  await box.writeKey('metaReadSet', Photo.metaReadKey(user));
+  await box.writeKey('metaWatermark', 50);
+  /** @type {any[]} */
+  const seen = [];
+  try {
+    await Store.pullMeta(
+      { role: 'site', uid: 'site', active: true, assignedProjectIds: ['p0', 'p1'] },
+      { uid: 'site', storage: box, read(spec) { seen.push(spec); return []; } },
+    );
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].where.some((/** @type {any} */ clause) => clause[0] === 'createdAtServer'), false);
+    assert.equal(await box.readKey('metaWatermark'), 50);
+  } finally {
+    Photo.setForTest(false);
+  }
+});
+
+test('pullMeta reads no receiptMeta while RECEIPTS_ON is false', async () => {
+  Photo.setForTest(false);
+  let reads = 0;
+  await Store.pullMeta({ role: 'owner', uid: 'owner', active: true }, {
+    uid: 'owner',
+    storage: stateBox(),
+    read() { reads += 1; return []; },
+  });
+  assert.equal(reads, 0);
+  assert.equal(Photo.metaReads({ role: 'owner', uid: 'owner', active: true }, null, null).length, 0);
+  assert.equal(Photo.clipHtml('e1'), '');
+});
+
+test('the viewer LRU evicts oldest bytes above 20 MiB and never writes IndexedDB', () => {
+  Photo.dropCache();
+  let opened = 0;
+  const previous = globalThis.indexedDB;
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    value: { open() { opened += 1; return {}; } },
+  });
+  try {
+    const chunk = new Uint8Array(700000);
+    for (let i = 0; i < 30; i++) Photo.rememberView('p' + String(i), chunk);
+    assert.equal(Photo.viewHas('p0'), false);
+    assert.equal(Photo.viewHas('p29'), true);
+    assert.equal(opened, 0);
+    Photo.rememberView('solo', new Uint8Array(Photo.VIEW_BYTES + 1));
+    assert.equal(Photo.viewHas('solo'), true);
+    assert.equal(Photo.viewHas('p29'), false);
+  } finally {
+    Photo.dropCache();
+    if (previous === undefined) delete globalThis.indexedDB;
+    else Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: previous });
+  }
+});
+
+test('the viewer uses a data:image/jpeg;base64 URL and never createObjectURL', () => {
+  let created = 0;
+  const previous = globalThis.URL;
+  Object.defineProperty(globalThis, 'URL', {
+    configurable: true,
+    value: { createObjectURL() { created += 1; return 'blob:x'; } },
+  });
+  try {
+    const url = Photo.viewUrl(new Uint8Array([0, 1, 2, 255]));
+    assert.equal(url.startsWith('data:image/jpeg;base64,'), true);
+    assert.equal(url.includes('blob:'), false);
+    assert.equal(created, 0);
+  } finally {
+    if (previous === undefined) delete globalThis.URL;
+    else Object.defineProperty(globalThis, 'URL', { configurable: true, value: previous });
+  }
+});
+
+test('a failed photo read returns 9b', () => {
+  assert.equal(Photo.failedView(), Photo.MSG.loadFailed);
+  assert.equal(Photo.MSG.loadFailed, 'تعذر تحميل الصورة. حاول لاحقاً');
+});
+
+test('attach later is offered only to the creator or an owner, not on a reversal or a sync error', () => {
+  const entry = { id: 'e', isReversal: false, createdBy: 'site' };
+  try {
+    Photo.setForTest(false);
+    assert.equal(Photo.attachLaterEligible(entry, { uid: 'owner', role: 'owner' }, false, {}), false);
+    Photo.setForTest(true);
+    assert.equal(Photo.attachLaterEligible(entry, { uid: 'site', role: 'site' }, false, {}), true);
+    assert.equal(Photo.attachLaterEligible(entry, { uid: 'owner', role: 'owner' }, false, {}), true);
+    assert.equal(Photo.attachLaterEligible(entry, { uid: 'other', role: 'site' }, false, {}), false);
+    assert.equal(Photo.attachLaterEligible(Object.assign({}, entry, { isReversal: true }), { uid: 'owner', role: 'owner' }, false, {}), false);
+    assert.equal(Photo.attachLaterEligible(entry, { uid: 'owner', role: 'owner' }, true, {}), false);
+    assert.equal(Photo.attachLaterEligible(entry, { uid: 'owner', role: 'owner' }, false, { e: 'رُفض الإرسال' }), false);
+    assert.equal(Photo.MSG.badType, STRINGS.badType);
+    assert.equal(Photo.MSG.tooBig, STRINGS.tooBig);
+    assert.equal(Photo.MSG.quota, STRINGS.quota);
+    assert.equal(Photo.MSG.idb, STRINGS.idb);
+  } finally {
+    Photo.setForTest(false);
+  }
+});
+
+test('later is meta.createdAtDevice differing from the entry, and the audit line is omitted without a name', () => {
+  const meta = { createdBy: 'owner', createdAtDevice: 20 };
+  const entry = { createdAtDevice: 10 };
+  const owner = { uid: 'owner', role: 'owner', displayName: 'أمير' };
+  assert.equal(Photo.isLater(meta, entry), true);
+  assert.equal(Photo.isLater({ createdAtDevice: 10 }, entry), false);
+  assert.equal(Photo.isLater({ createdAtDevice: 20 }, { createdAtDevice: '10' }), false);
+  const line = Photo.laterLine(meta, entry, owner, [], '2026-12-01');
+  assert.equal(line.includes('أمير'), true);
+  assert.equal(line.includes('<bdi dir="ltr">2026-12-01</bdi>'), true);
+  assert.equal(Photo.laterLine(meta, entry, { uid: 'site', role: 'site' }, [], '2026-12-01'), '');
+  assert.equal(Photo.laterLine({ createdBy: 'missing', createdAtDevice: 20 }, entry, owner, [], '2026-12-01'), '');
+  assert.equal(Photo.laterLine(meta, entry, owner, [], ''), '');
+  const looked = Photo.laterLine(
+    { createdBy: 'site', createdAtDevice: 20 },
+    entry,
+    owner,
+    [{ uid: 'site', displayName: 'أحمد' }],
+    '2026-12-01',
+  );
+  assert.equal(looked.includes('أحمد'), true);
+  assert.equal(Photo.laterName({ createdBy: 'owner' }, { uid: 'site', role: 'site' }, [{ uid: 'owner', displayName: 'أمير' }]), '');
+});
+
+test('MSG S4 strings match STRINGS.md and string 4 is absent', () => {
+  for (const key of ['view', 'notSent', 'loadFailed', 'onOriginal', 'addLater', 'addedLater', 'savePhone', 'photosLeft', 'detailTitle']) {
+    assert.equal(Photo.MSG[key], STRINGS[key]);
+  }
+  const values = Object.values(Photo.MSG);
+  assert.equal(values.some(value => String(value).includes('١٨٥ ك.ب')), false);
+});
+
+test('unoffered refused bytes keep the photo database and an offered save link releases it', async () => {
+  const box = stateBox();
+  const refused = Object.assign({
+    entryId: 'refused', status: 'refused', bytes: new Uint8Array([9]).buffer,
+  }, META);
+  await box.put(refused);
+  try {
+    Photo.setForTest(false);
+    assert.equal(await Store.refusedKeepsDb({ uid: 'owner', storage: box }), false);
+    Photo.setForTest(true);
+    assert.equal(await Store.refusedKeepsDb({ uid: 'owner', storage: box }), true);
+    await box.put(Object.assign({ entryId: 'budget', status: 'budget', bytes: new Uint8Array([1]).buffer }, META));
+    assert.equal(await Store.refusedKeepsDb({ uid: 'owner', storage: box }), true);
+    await Store.noteSaveOffered('refused', { uid: 'owner', storage: box });
+    assert.equal(await Store.refusedKeepsDb({ uid: 'owner', storage: box }), false);
   } finally {
     Photo.setForTest(false);
   }

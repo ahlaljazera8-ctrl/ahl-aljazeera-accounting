@@ -23,6 +23,10 @@ const L = window.Ledger, POLICY = L.DEFAULT_POLICY;
  *   pendingPhoto: null | { preview?: string, bytes?: Uint8Array, width?: number, height?: number, sha256?: string },
  *   receiptPill: string,
  *   receiptNote: string,
+ *   receiptDetailNote: string,
+ *   receiptViewId: string,
+ *   receiptViewUrl: string,
+ *   receiptViewFail: boolean,
  *   personMsg: string,
  *   projectList: string,
  *   confirm: null | { id: string, action: string, step?: number, typed?: string, name?: string },
@@ -40,7 +44,7 @@ const L = window.Ledger, POLICY = L.DEFAULT_POLICY;
  *   projectId?: string,
  * }} ScreenState
  */
-const state = /** @type {ScreenState} */ ({ type: 'materials', amount: 0, amountDraft: '', desc: '', party: '', subcontractId: '', foremanId: '', fmGone: '', fmCarry: false, entrySeen: false, dropForeman: false, formId: uuid(), backStack: [], listProject: '', listShown: 0, formMsg: '', formMsgKind: '', pendingPhoto: null, receiptPill: '', receiptNote: '', personMsg: '', projectList: 'open', confirm: null, deleteMsg: '', subName: '', subAmount: '', subWork: '', subMsg: '', subFormId: '', amDate: '', amAmount: '', amNote: '', amMsg: '', amFormId: '' });
+const state = /** @type {ScreenState} */ ({ type: 'materials', amount: 0, amountDraft: '', desc: '', party: '', subcontractId: '', foremanId: '', fmGone: '', fmCarry: false, entrySeen: false, dropForeman: false, formId: uuid(), backStack: [], listProject: '', listShown: 0, formMsg: '', formMsgKind: '', pendingPhoto: null, receiptPill: '', receiptNote: '', receiptDetailNote: '', receiptViewId: '', receiptViewUrl: '', receiptViewFail: false, personMsg: '', projectList: 'open', confirm: null, deleteMsg: '', subName: '', subAmount: '', subWork: '', subMsg: '', subFormId: '', amDate: '', amAmount: '', amNote: '', amMsg: '', amFormId: '' });
 const ENTRY_GONE_MSG = 'هذا المشروع لم يعد موجوداً. لم يُحفظ القيد، اختر مشروعاً ثم احفظ.';
 const ENTRY_ARCHIVED_MSG = 'هذا المشروع مؤرشف. اختر مشروعاً مفتوحاً ثم احفظ.';
 const ENTRY_UNASSIGNED_MSG = 'مشروع غير مسند';
@@ -578,11 +582,17 @@ function shownEntryCount(projectId) {
   }
   return state.listShown || L.PROJECT_ENTRY_PAGE;
 }
+/** @param {string} id */
+function receiptClip(id) {
+  if (!window.ReceiptPhoto || typeof ReceiptPhoto.clipHtml !== 'function') return '';
+  return ReceiptPhoto.clipHtml(id) || '';
+}
 /** @param {any} row */
 function entryListRow(row) {
   const status = row.reversalStatus ? `<small>${esc(row.reversalStatus)}</small>` : '';
   const cls = row.reversalStatus === 'قيد عكسي' ? 'bad' : '';
-  return `<div class="entry"><a class="entry-open" href="${entryHref(row.id)}"><div class="meta"><span>${esc(row.type)}</span><small class="num">${esc(row.entryDate)}</small><small>${esc(row.recorder)}</small><small>${esc(row.party)}</small>${status}</div><span class="num ${cls}">${esc(row.amount)}</span></a></div>`;
+  const clip = receiptClip(row.id);
+  return `<div class="entry"><a class="entry-open" href="${entryHref(row.id)}"><div class="meta"><span>${esc(row.type)}</span><small class="num">${esc(row.entryDate)}</small><small>${esc(row.recorder)}</small><small>${esc(row.party)}</small>${status}${clip}</div><span class="num ${cls}">${esc(row.amount)}</span></a></div>`;
 }
 /** @param {any} e @param {any} u @param {any} all */
 function entryRow(e, u, all) {
@@ -592,8 +602,9 @@ function entryRow(e, u, all) {
   const badge = window.SyncStatus
     ? SyncStatus.badgeHtml(e.id, get(K.outbox, []), get(K.syncErrors, {}))
     : (get(K.outbox, []).includes(e.id) ? '<span class="pill warn" style="font-size:11px">لم يُرسل</span>' : '');
+  const clip = receiptClip(e.id);
   return `<div class="entry"><a class="entry-open" href="${entryHref(e.id)}"><div class="meta"><span>${esc(typeLabel(e))}</span><small>${esc(e.description)} · ${esc(e.entryDate)}</small><small>${esc(L.displayRecorder(e))}</small>
-    ${badge}${reversed ? '<small>معكوس</small>' : ''}</div>
+    ${badge}${clip}${reversed ? '<small>معكوس</small>' : ''}</div>
     <span class="num ${cls}">${L.fmt(/** @type {number} */ (e.amount) * L.sign(e))}</span></a>
     ${canRev ? `<button type="button" class="mini" data-rev="${esc(e.id)}">عكس</button>` : ''}</div>`;
 }
@@ -877,7 +888,7 @@ const views = {
         <button type="button" class="btn ghost" id="entry-print">طباعة</button>
         <button type="button" class="btn ghost" id="entry-pdf">حفظ PDF</button>
         <button type="button" class="btn ghost" id="entry-file">حفظ كملف</button>
-      </div>`}`;
+      </div>`}` + detailPhoto(e);
   },
   /** @param {any} id */
   sub(id) {
@@ -1410,6 +1421,73 @@ function photoCard() {
   const remove = preview ? '<button type="button" class="pill" id="receipt-remove">' + esc(msg.remove) + '</button>' : '';
   return '<div class="card" id="receipt-card"><div class="step">' + esc(msg.cardTitle) + '</div><button type="button" class="pill" id="receipt-add">' + esc(msg.add) + '</button><input type="file" id="receipt-file" accept="image/*" hidden>' + preview + remove + '</div>';
 }
+/** @returns {string} */
+function detailFailText() {
+  const msg = window.ReceiptPhoto && ReceiptPhoto.MSG;
+  if (!msg || !state.receiptDetailNote) return '';
+  /** @type {Record<string, string>} */
+  const map = {
+    decode: msg.badType,
+    type: msg.badType,
+    cap: msg.tooBig,
+    quota: msg.quota,
+    idb: msg.idb,
+  };
+  return map[state.receiptDetailNote] || '';
+}
+/**
+ * @param {any} e
+ * @returns {string}
+ */
+function detailPhoto(e) {
+  if (!window.ReceiptPhoto || typeof ReceiptPhoto.on !== 'function' || !ReceiptPhoto.on() || !e) return '';
+  const msg = ReceiptPhoto.MSG;
+  const known = window.ReceiptStore && typeof ReceiptStore.knownRow === 'function' ? ReceiptStore.knownRow(e.id) : null;
+  const errors = get(K.syncErrors, {}) || {};
+  const eligible = typeof ReceiptPhoto.attachLaterEligible === 'function' && ReceiptPhoto.attachLaterEligible(e, me(), !!known, errors);
+  const originalHas = !!(e.isReversal && typeof ReceiptPhoto.hasPhoto === 'function' && ReceiptPhoto.hasPhoto(e.reversesEntryId));
+  if (!known && !eligible && !originalHas) return '';
+  let body = '';
+  if (originalHas) {
+    const href = window.DomSafe && typeof DomSafe.entryHref === 'function' ? DomSafe.entryHref(e.reversesEntryId) : '#detail/' + esc(e.reversesEntryId);
+    body += '<a class="detail-link" href="' + href + '">' + esc(msg.onOriginal) + '</a>';
+  }
+  if (known) {
+    const held = get(K.outbox, []).includes(e.id);
+    const bytes = known.bytes;
+    const hasBytes = !!(bytes && typeof bytes.byteLength === 'number' && bytes.byteLength > 0);
+    if (hasBytes && typeof ReceiptPhoto.viewUrl === 'function') {
+      const src = ReceiptPhoto.viewUrl(/** @type {any} */ (bytes));
+      body += '<img alt="" src="' + src + '">';
+      if (known.status === 'refused') {
+        body += '<span class="note">' + esc(msg.sendRefused) + '</span>';
+        body += '<a download="' + esc(e.id) + '.jpg" href="' + src + '">' + esc(msg.savePhone) + '</a>';
+        if (window.ReceiptStore && typeof ReceiptStore.noteSaveOffered === 'function') {
+          ReceiptStore.noteSaveOffered(e.id, { uid: me() && me().uid }).catch(() => {});
+        }
+      } else if (held) body += '<span class="note">' + esc(msg.waitEntry) + '</span>';
+      else body += '<span class="note">' + esc(msg.notSent) + '</span>';
+    } else if (known.status === 'sent') {
+      body += '<button type="button" class="btn ghost" id="receipt-view">' + esc(msg.view) + '</button>';
+      if (state.receiptViewId === e.id && state.receiptViewUrl) body += '<img alt="" src="' + state.receiptViewUrl + '">';
+      if (state.receiptViewId === e.id && state.receiptViewFail) body += '<span class="note">' + esc(msg.loadFailed) + '</span>';
+    }
+    if (known.status === 'sent' && typeof ReceiptPhoto.laterLine === 'function' && typeof ReceiptPhoto.isLater === 'function' && ReceiptPhoto.isLater(known, e)) {
+      const ms = typeof known.createdAtServer === 'number' ? known.createdAtServer : known.createdAtDevice;
+      const dateOf = /** @type {any} */ (globalThis).baghdadDate;
+      const day = typeof dateOf === 'function' ? dateOf(ms) : '';
+      const line = ReceiptPhoto.laterLine(known, e, me(), userRows(), day);
+      if (line) body += '<p class="note">' + line + '</p>';
+    }
+  }
+  if (eligible) {
+    body += '<button type="button" class="pill" id="receipt-add-later">' + esc(msg.addLater) + '</button><input type="file" id="receipt-later" accept="image/*" hidden>';
+  }
+  const fail = detailFailText();
+  if (fail) body += '<span class="note">' + esc(fail) + '</span>';
+  if (!body) return '';
+  return '<div class="card" id="receipt-detail"><div class="step">' + esc(msg.detailTitle) + '</div>' + body + '</div>';
+}
 function showReceiptLogout() {
   state.confirm = { id: '', action: 'receipt-logout' };
   render();
@@ -1454,6 +1532,7 @@ function renderScreen() {
     state.entrySeen = true;
   } else state.entrySeen = false;
   if (v !== 'entry') { state.formMsg = ''; state.formMsgKind = ''; state.fmGone = ''; state.receiptPill = ''; state.receiptNote = ''; }
+  if (v !== 'detail') { state.receiptDetailNote = ''; state.receiptViewId = ''; state.receiptViewUrl = ''; state.receiptViewFail = false; }
   if (v !== 'person') state.personMsg = '';
   if (!L.can(u, 'owner')) {
     if (!(state.confirm && state.confirm.action === 'receipt-logout')) state.confirm = null;
@@ -1568,6 +1647,25 @@ document.addEventListener('click', ev => {
   else if (b.id === 'receipt-logout-back') { state.confirm = null; render(); }
   else if (b.id === 'receipt-add') { const input = $('#receipt-file'); if (input) input.click(); }
   else if (b.id === 'receipt-remove') { state.pendingPhoto = null; state.receiptNote = ''; render(); }
+  else if (b.id === 'receipt-add-later') {
+    const input = /** @type {HTMLInputElement | null} */ (document.querySelector('#receipt-later'));
+    if (input) input.click();
+  } else if (b.id === 'receipt-view') {
+    if (!window.ReceiptPhoto || !ReceiptPhoto.on()) return;
+    const id = (location.hash.slice(1).split('/')[1]) || '';
+    ensureFirebase().then(client => client && typeof client.readReceiptPhoto === 'function' ? client.readReceiptPhoto(id) : null).then(bytes => {
+      if (!bytes || typeof bytes.byteLength !== 'number' || bytes.byteLength < 1) throw new Error('miss');
+      state.receiptViewId = id;
+      state.receiptViewUrl = ReceiptPhoto.rememberView(id, bytes);
+      state.receiptViewFail = false;
+      render();
+    }).catch(() => {
+      state.receiptViewId = id;
+      state.receiptViewUrl = '';
+      state.receiptViewFail = true;
+      render();
+    });
+  }
   else if (b.id === 'logout') {
     peopleLoader.reset();
     peopleUid = '';
@@ -1745,6 +1843,46 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('change', ev => {
   const input = /** @type {HTMLInputElement | null} */ (ev.target);
+  if (input && input.id === 'receipt-later') {
+    if (!window.ReceiptPhoto || !ReceiptPhoto.on()) return;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    const id = (location.hash.slice(1).split('/')[1]) || '';
+    const entries = get(K.entries, []);
+    const entry = entries.find(/** @param {any} row */ row => row.id === id);
+    const u = me();
+    if (!entry || !u) return;
+    ReceiptPhoto.compress(file).then(result => {
+      if ((location.hash.slice(1).split('/')[1] || '') !== id) return;
+      if (!result.ok) {
+        const reason = /** @type {{ reason?: string }} */ (result).reason;
+        state.receiptDetailNote = reason === 'cap' ? 'cap' : 'decode';
+        render();
+        return;
+      }
+      const snap = {
+        entryId: id,
+        projectId: entry.projectId || '',
+        entryCreatedBy: entry.createdBy || '',
+        createdAtDevice: Date.now(),
+        deviceId: typeof entry.deviceId === 'string' ? entry.deviceId : (typeof deviceId === 'string' ? deviceId : ''),
+      };
+      const taken = { bytes: result.bytes, width: result.width || 0, height: result.height || 0, sha256: result.sha256 || '' };
+      return ReceiptStore.attachLocal(snap, taken, { uid: u.uid }).then(saved => {
+        if ((location.hash.slice(1).split('/')[1] || '') !== id) return;
+        if (saved === 'quota' || saved === 'idb') state.receiptDetailNote = saved;
+        else state.receiptDetailNote = '';
+        render();
+      });
+    }).catch(() => {
+      if ((location.hash.slice(1).split('/')[1] || '') !== id) return;
+      state.pendingPhoto = null;
+      state.receiptDetailNote = 'decode';
+      render();
+    });
+    return;
+  }
   if (!input || input.id !== 'receipt-file') return;
   if (!window.ReceiptPhoto || !ReceiptPhoto.on()) return;
   const file = input.files && input.files[0];

@@ -33,11 +33,262 @@
     budget: 'مساحة الصور امتلأت. القيد ينحفظ بدون صورة',
     logoutBlocked: 'يوجد صور فواتير لم تُرسل. أرسلها أولاً ثم اخرج',
     back: 'رجوع',
+    view: 'عرض الصورة',
+    notSent: 'الصورة لم تُرسل',
+    loadFailed: 'تعذر تحميل الصورة. حاول لاحقاً',
+    onOriginal: 'صورة الفاتورة على القيد الأصلي',
+    addLater: 'إضافة صورة فاتورة',
+    addedLater: 'أُضيفت لاحقاً بواسطة … بتاريخ …',
+    savePhone: 'حفظ الصورة على الهاتف',
+    photosLeft: 'تبقّت صور فواتير',
+    detailTitle: 'صورة الفاتورة',
   });
   // 1×1 JPEG used only to see whether createImageBitmap accepts imageOrientation.
   const PROBE_B64 = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAkGBxISEhUQEhIVFhUVFRUVFRUVFRUVFRUVFRUWFxUVFRUYHSggGBolGxUVITEhJSkrLi4uFx8zODMtNygtLisBCgoKDg0OGhAQGy0lHyUtLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLf/AABEIAQABAMBEQACEQEDEQH/xAAbAAABBQEBAAAAAAAAAAAAAAADAAECBAUGB//EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwD0p//Z';
   /** @type {boolean | null} */
   let bitmapOk = null;
+  const VIEW_BYTES = 20 * 1024 * 1024;
+  const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+  /** @type {Map<string, Uint8Array>} */
+  const viewCache = new Map();
+  let viewTotal = 0;
+  /** @type {Set<string>} */
+  const photoIds = new Set();
+
+  /**
+   * @param {string} id
+   * @returns {unknown}
+   */
+  function nodeRequire(id) {
+    if (typeof module !== 'object' || !module) return null;
+    const host = /** @type {{ require?: (spec: string) => unknown }} */ (/** @type {unknown} */ (module));
+    if (typeof host.require !== 'function') return null;
+    return host.require(id);
+  }
+
+  /**
+   * @param {string} value
+   * @returns {string}
+   */
+  function escText(value) {
+    return String(value).replace(/[&<>"']/g, c => {
+      if (c === '&') return '&amp;';
+      if (c === '<') return '&lt;';
+      if (c === '>') return '&gt;';
+      if (c === '"') return '&quot;';
+      return '&#39;';
+    });
+  }
+
+  /**
+   * @param {{ displayName?: string } | null | undefined} user
+   * @returns {string}
+   */
+  function recorderNameOf(user) {
+    const loaded = nodeRequire('./ledger.js');
+    const scope = typeof globalThis !== 'undefined' ? /** @type {{ Ledger?: { recorderName?: (row: { displayName?: string } | null | undefined) => string } }} */ (globalThis) : null;
+    const api = /** @type {{ recorderName?: (row: { displayName?: string } | null | undefined) => string } | null} */ (loaded || (scope && scope.Ledger) || null);
+    if (api && typeof api.recorderName === 'function') return api.recorderName(user) || '';
+    const name = user && typeof user.displayName === 'string' ? user.displayName : '';
+    if (name.length < 1 || name.length > 80) return '';
+    return name;
+  }
+
+  /**
+   * @param {readonly string[] | null | undefined} ids
+   * @returns {string[]}
+   */
+  function validIds(ids) {
+    return (ids || []).filter(id => typeof id === 'string' && ID_RE.test(id));
+  }
+
+  /**
+   * @param {ReceiptPullUser | null | undefined} user
+   * @returns {string}
+   */
+  function metaReadKey(user) {
+    const ids = validIds(user && user.assignedProjectIds).slice().sort();
+    const role = user && user.role === 'owner' ? 'owner' : 'site';
+    return role + '\n' + (user && user.active === true ? '1' : '0') + '\n' + ids.join('\n');
+  }
+
+  /**
+   * @param {ReceiptPullUser | null | undefined} user
+   * @param {number | null | undefined} watermark
+   * @param {string | null | undefined} readSet
+   * @returns {ReadSpec[]}
+   */
+  function metaReads(user, watermark, readSet) {
+    if (!on()) return [];
+    const changed = readSet !== metaReadKey(user);
+    const since = !changed && typeof watermark === 'number' && Number.isFinite(watermark) ? watermark : null;
+    /**
+     * @param {ReadSpec['where']} where
+     * @returns {ReadSpec}
+     */
+    const spec = where => {
+      /** @type {ReadSpec} */
+      const row = { collection: 'receiptMeta', where: where ? where.slice() : [] };
+      if (since !== null) row.where = (row.where || []).concat([['createdAtServer', '>=', since]]);
+      return row;
+    };
+    if (user && user.role === 'owner') return [spec([])];
+    const uid = user && typeof user.uid === 'string' ? user.uid : '';
+    if (!uid) return [];
+    /** @type {ReadSpec[]} */
+    const reads = [];
+    const ids = validIds(user && user.assignedProjectIds);
+    for (let i = 0; i < ids.length; i += 10) {
+      const chunk = ids.slice(i, i + 10);
+      reads.push(spec([['entryCreatedBy', '==', uid], ['projectId', 'in', chunk]]));
+    }
+    return reads;
+  }
+
+  /**
+   * @param {any} bytes
+   * @returns {string}
+   */
+  function viewUrl(bytes) {
+    const data = asU8(bytes);
+    let bin = '';
+    for (let i = 0; i < data.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, /** @type {number[]} */ (/** @type {unknown} */ (data.subarray(i, i + 0x8000))));
+    }
+    return 'data:image/jpeg;base64,' + btoa(bin);
+  }
+
+  /**
+   * @param {string} id
+   * @param {any} bytes
+   * @returns {string}
+   */
+  function rememberView(id, bytes) {
+    const data = asU8(bytes);
+    if (viewCache.has(id)) {
+      viewTotal -= /** @type {Uint8Array} */ (viewCache.get(id)).byteLength;
+      viewCache.delete(id);
+    }
+    viewCache.set(id, data);
+    viewTotal += data.byteLength;
+    while (viewTotal > VIEW_BYTES && viewCache.size > 1) {
+      const oldest = viewCache.keys().next().value;
+      if (!oldest) break;
+      viewTotal -= /** @type {Uint8Array} */ (viewCache.get(oldest)).byteLength;
+      viewCache.delete(oldest);
+    }
+    return viewUrl(data);
+  }
+
+  function dropCache() {
+    viewCache.clear();
+    viewTotal = 0;
+  }
+
+  /**
+   * @param {string} id
+   * @returns {boolean}
+   */
+  function viewHas(id) {
+    return viewCache.has(id);
+  }
+
+  function failedView() {
+    return MSG.loadFailed;
+  }
+
+  /**
+   * @param {{ createdAtDevice?: unknown } | null | undefined} meta
+   * @param {{ createdAtDevice?: unknown } | null | undefined} entry
+   * @returns {boolean}
+   */
+  function isLater(meta, entry) {
+    const a = meta && meta.createdAtDevice;
+    const b = entry && entry.createdAtDevice;
+    return typeof a === 'number' && Number.isFinite(a) && typeof b === 'number' && Number.isFinite(b) && a !== b;
+  }
+
+  /**
+   * @param {{ createdBy?: string } | null | undefined} meta
+   * @param {ReceiptPullUser | null | undefined} viewer
+   * @param {readonly { uid?: string, displayName?: string }[] | null | undefined} rows
+   * @returns {string}
+   */
+  function laterName(meta, viewer, rows) {
+    if (!meta || !viewer || !meta.createdBy) return '';
+    if (meta.createdBy === viewer.uid) return recorderNameOf(viewer);
+    if (viewer.role !== 'owner') return '';
+    const row = (rows || []).find(item => item && item.uid === meta.createdBy);
+    const name = row && row.displayName;
+    if (typeof name !== 'string' || name.length < 1 || name.length > 80) return '';
+    return name;
+  }
+
+  /**
+   * @param {{ createdBy?: string, createdAtDevice?: unknown } | null | undefined} meta
+   * @param {{ createdAtDevice?: unknown } | null | undefined} entry
+   * @param {ReceiptPullUser | null | undefined} viewer
+   * @param {readonly { uid?: string, displayName?: string }[] | null | undefined} rows
+   * @param {string} day
+   * @returns {string}
+   */
+  function laterLine(meta, entry, viewer, rows, day) {
+    if (!isLater(meta, entry)) return '';
+    const name = laterName(meta, viewer, rows);
+    if (!name || !day) return '';
+    const parts = MSG.addedLater.split('\u2026');
+    if (parts.length !== 3) return '';
+    return parts[0] + escText(name) + parts[1] + '<bdi dir="ltr">' + escText(day) + '</bdi>' + parts[2];
+  }
+
+  /**
+   * @param {{ id?: string, isReversal?: boolean, createdBy?: string } | null | undefined} entry
+   * @param {ReceiptPullUser | null | undefined} viewer
+   * @param {boolean} known
+   * @param {Readonly<Record<string, unknown>> | null | undefined} syncErrors
+   * @returns {boolean}
+   */
+  function attachLaterEligible(entry, viewer, known, syncErrors) {
+    if (!on() || !entry || !viewer) return false;
+    if (entry.isReversal) return false;
+    if (known) return false;
+    if (entry.id && syncErrors && Object.prototype.hasOwnProperty.call(syncErrors, entry.id)) return false;
+    if (viewer.role === 'owner') return true;
+    return !!entry.createdBy && entry.createdBy === viewer.uid;
+  }
+
+  /**
+   * @param {readonly string[] | null | undefined} ids
+   */
+  function setPhotoIds(ids) {
+    photoIds.clear();
+    (ids || []).forEach(id => { if (typeof id === 'string' && id) photoIds.add(id); });
+  }
+
+  /**
+   * @param {string} id
+   * @returns {boolean}
+   */
+  function hasPhoto(id) {
+    return on() && photoIds.has(id);
+  }
+
+  /**
+   * @param {string} id
+   * @returns {string}
+   */
+  function clipHtml(id) {
+    if (!hasPhoto(id)) return '';
+    return '<span class="receipt-clip" aria-hidden="true">📎</span>';
+  }
+
+  /**
+   * @param {readonly string[] | null | undefined} ids
+   */
+  function leftoverReceipts(ids) {
+    if (!on()) return;
+    if (ids && ids.length) throw new Error(MSG.photosLeft);
+  }
 
   function hostAllowsTestFlip() {
     let hostname = '';
@@ -403,5 +654,21 @@
     sha256Hex,
     buildBatch,
     compress,
+    VIEW_BYTES,
+    metaReadKey,
+    metaReads,
+    viewUrl,
+    rememberView,
+    dropCache,
+    viewHas,
+    failedView,
+    isLater,
+    laterName,
+    laterLine,
+    attachLaterEligible,
+    setPhotoIds,
+    hasPhoto,
+    clipHtml,
+    leftoverReceipts,
   };
 });
