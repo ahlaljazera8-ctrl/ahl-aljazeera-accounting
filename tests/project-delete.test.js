@@ -60,6 +60,28 @@ test('delete batches put the project first and keep terms in small groups', () =
   assert.deepEqual(rest, ['ledgerEntries/e1', 'ledgerEntries/e2', 'subcontracts/sc-del', 'subcontractAmendments/am-del', 'projectFinance/p-del']);
 });
 
+test('receipt pairs stay together in 200-pair chunks after the project batch', () => {
+  const receiptIds = [];
+  for (let i = 0; i < 201; i++) receiptIds.push('r' + i);
+  const docs = Sync.projectDeleteDocs('p-del', {
+    entryIds: ['e1'], subcontractIds: [], amendmentIds: [], termIds: ['t0'], finance: false, receiptIds,
+  });
+  const batches = Sync.projectDeleteBatches(docs);
+  assert.deepEqual(batches[0], [{ collection: 'projects', id: 'p-del' }]);
+  assert.equal(batches[1].length, 400);
+  assert.equal(batches[2].length, 2);
+  for (let i = 0; i < 200; i++) {
+    assert.equal(batches[1][i * 2].collection, 'receiptMeta');
+    assert.equal(batches[1][i * 2 + 1].collection, 'receiptPhotos');
+    assert.equal(batches[1][i * 2].id, batches[1][i * 2 + 1].id);
+  }
+  assert.equal(batches[2][0].collection, 'receiptMeta');
+  assert.equal(batches[2][1].collection, 'receiptPhotos');
+  assert.equal(batches[2][0].id, batches[2][1].id);
+  assert.equal(batches[3][0].collection, 'subcontractTerms');
+  assert.deepEqual(batches[4], [{ collection: 'ledgerEntries', id: 'e1' }]);
+});
+
 test('dropping a project removes it from totals, the project list, CSV, and subcontract cards', () => {
   const next = Sync.dropProjectLocal(store(), 'p-del', { dropPending: false });
   assert.equal(next.projects.some(p => p.id === 'p-del'), false);

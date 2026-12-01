@@ -4,12 +4,13 @@ const fs = require('fs');
 const path = require('path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { initializeTestEnvironment, assertSucceeds } = require('@firebase/rules-unit-testing');
-const { doc, getDoc, setDoc } = require('firebase/firestore');
+const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
+const { doc, getDoc, setDoc, deleteDoc } = require('firebase/firestore');
 const firestore = require('firebase/firestore');
 
 const Photo = require('../../public/receipt-photo.js');
 const Store = require('../../public/receipt-store.js');
+const Sync = require('../../public/sync.js');
 
 const PROJECT = 'ahl-aljazeera-accounting';
 const OWNER = 'owner-1';
@@ -90,6 +91,7 @@ function userDoc(uid, over) {
 
 function memory() {
   const rows = new Map();
+  const state = new Map();
   return {
     async getAll() {
       return [...rows.values()].map(row => {
@@ -107,6 +109,8 @@ function memory() {
     async dropProject(projectId) {
       for (const [id, row] of rows) if (row.projectId === projectId) rows.delete(id);
     },
+    async readKey(key) { return state.has(key) ? state.get(key) : null; },
+    async writeKey(key, value) { state.set(key, value); },
   };
 }
 
@@ -339,4 +343,192 @@ testSeq('kick does zero receipt reads or writes while the gate is off', () => se
   }));
   assert.equal(commits, 0);
   assert.equal(reads, 0);
+}));
+
+/**
+ * @param {string} uid
+ * @param {import('../../types/checkjs').ReadSpec} spec
+ */
+async function queryMeta(uid, spec) {
+  const clauses = (spec.where || []).map(([field, op, value]) => firestore.where(
+    field, op, field === 'createdAtServer' ? firestore.Timestamp.fromMillis(/** @type {number} */ (value)) : value));
+  const col = firestore.collection(db(uid), spec.collection);
+  const src = clauses.length ? firestore.query(col, ...clauses) : col;
+  const snap = await firestore.getDocs(src);
+  return snap.docs.map(d => d.data());
+}
+
+/**
+ * @param {string} uid
+ * @param {Array<{ collection: string, id: string }>} rows
+ */
+async function commitDeletes(uid, rows) {
+  const batch = firestore.writeBatch(db(uid));
+  for (const row of rows) batch.delete(doc(db(uid), row.collection, row.id));
+  await batch.commit();
+}
+
+// A second commitReceiptBatch in one emulator database is denied at the usage
+// rule (FieldValue.increment against the existing total). The read tests seed
+// the two receipt docs the same way seed() writes the ledger. The create path
+// stays on the single-upload tests above.
+async function seedReceipts() {
+  const rows = [await jpegRow('owner-exp', OWNER), await jpegRow('own-exp', SITE)];
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    const fs = ctx.firestore();
+    for (const row of rows) {
+      await setDoc(doc(fs, 'receiptMeta', row.entryId), {
+        entryId: row.entryId,
+        projectId: row.projectId,
+        entryCreatedBy: row.entryCreatedBy,
+        createdBy: row.entryCreatedBy,
+        mime: 'image/jpeg',
+        bytes: row.bytes.byteLength,
+        width: row.width,
+        height: row.height,
+        sha256: row.sha256,
+        createdAtDevice: row.createdAtDevice,
+        createdAtServer: firestore.Timestamp.fromMillis(1700000000000),
+        deviceId: row.deviceId,
+      });
+      await setDoc(doc(fs, 'receiptPhotos', row.entryId), {
+        entryId: row.entryId,
+        projectId: row.projectId,
+        createdBy: row.entryCreatedBy,
+        entryCreatedBy: row.entryCreatedBy,
+        data: firestore.Bytes.fromUint8Array(new Uint8Array(row.bytes)),
+      });
+    }
+  });
+}
+
+testSeq('owner pull sees every receiptMeta row', () => seeded(async () => {
+  await seedReceipts();
+  const box = memory();
+  await Store.pullMeta({ role: 'owner', uid: OWNER, active: true }, {
+    uid: OWNER,
+    storage: box,
+    read: spec => queryMeta(OWNER, spec),
+  });
+  const ids = (await box.getAll()).map(row => row.entryId).sort();
+  assert.deepEqual(ids, ['own-exp', 'owner-exp']);
+  assert.equal((await box.getAll()).every(row => row.status === 'sent' && row.bytes === undefined), true);
+}));
+
+testSeq('site pull sees only that user\'s entries in assigned projects and is denied otherwise', () => seeded(async () => {
+  await seedReceipts();
+  await Store.kick(depsFor(SITE, await (async () => {
+    const box = memory();
+    await box.put(await jpegRow('own-p2', SITE, { projectId: 'p2' }));
+    return box;
+  })()));
+  const box = memory();
+  await Store.pullMeta({ role: 'site', uid: SITE, active: true, assignedProjectIds: ['p1'] }, {
+    uid: SITE,
+    storage: box,
+    read: spec => queryMeta(SITE, spec),
+  });
+  assert.deepEqual((await box.getAll()).map(row => row.entryId), ['own-exp']);
+  await assertFails(firestore.getDocs(firestore.collection(db(SITE), 'receiptMeta')));
+  await assertFails(firestore.getDocs(firestore.query(
+    firestore.collection(db(SITE), 'receiptMeta'),
+    firestore.where('entryCreatedBy', '==', SITE),
+    firestore.where('projectId', 'in', ['p2']),
+  )));
+}));
+
+testSeq('the viewer read follows the role', () => seeded(async () => {
+  await seedReceipts();
+  const ownerPhoto = await assertSucceeds(getDoc(doc(db(OWNER), 'receiptPhotos', 'owner-exp')));
+  assert.equal(ownerPhoto.exists(), true);
+  await assertFails(getDoc(doc(db(SITE), 'receiptPhotos', 'owner-exp')));
+  const own = await assertSucceeds(getDoc(doc(db(SITE), 'receiptPhotos', 'own-exp')));
+  assert.equal(own.exists(), true);
+}));
+
+testSeq('an owner attaches later on a site user\'s entry once', () => seeded(async () => {
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), 'ledgerEntries', 'later-e'), {
+      id: 'later-e', projectId: 'p1', direction: 'expense', entryType: 'materials', amount: 1000, currency: 'IQD',
+      entryDate: '2026-10-30', isReversal: false, createdAtDevice: 1700000000000, createdAtServer: new Date(),
+      createdBy: SITE, deviceId: 'dev-site',
+    });
+  });
+  const bytes = new Uint8Array([9, 8, 7, 6]);
+  const sha256 = await Photo.sha256Hex(bytes);
+  const snap = {
+    entryId: 'later-e', projectId: 'p1', entryCreatedBy: SITE, createdBy: OWNER,
+    createdAtDevice: Date.now(), deviceId: 'dev-owner', width: 8, height: 8, sha256, bytes,
+  };
+  await assertSucceeds(Store.commitReceiptBatch(firestore, db(OWNER), Photo.buildBatch(snap, OWNER)));
+  const meta = await assertSucceeds(getDoc(doc(db(OWNER), 'receiptMeta', 'later-e')));
+  assert.equal(meta.data().entryCreatedBy, SITE);
+  assert.equal(meta.data().createdBy, OWNER);
+  assert.equal(Object.prototype.hasOwnProperty.call(meta.data(), 'createdByName'), false);
+}));
+
+testSeq('a second attach on the same entry is denied', () => seeded(async () => {
+  const box = memory();
+  await box.put(await jpegRow('owner-exp', OWNER));
+  await Store.kick(depsFor(OWNER, box));
+  const again = await jpegRow('owner-exp', OWNER);
+  await assertFails(Store.commitReceiptBatch(firestore, db(OWNER), Photo.buildBatch(again, null)));
+}));
+
+testSeq('a reversal attach is denied', () => seeded(async () => {
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), 'ledgerEntries', 'rev-e'), {
+      id: 'rev-e', projectId: 'p1', direction: 'income', entryType: 'materials', amount: 1000, currency: 'IQD',
+      entryDate: '2026-10-30', isReversal: true, reversesEntryId: 'owner-exp', reversalReason: 'تصحيح',
+      createdAtDevice: 1700000000001, createdAtServer: new Date(), createdBy: OWNER, deviceId: 'dev-owner',
+    });
+  });
+  const row = await jpegRow('rev-e', OWNER);
+  await assertFails(Store.commitReceiptBatch(firestore, db(OWNER), Photo.buildBatch(row, null)));
+}));
+
+testSeq('project delete removes each meta and photo in the same batch', () => seeded(async () => {
+  const box = memory();
+  await box.put(await jpegRow('owner-exp', OWNER));
+  await Store.kick(depsFor(OWNER, box));
+  const docs = Sync.projectDeleteDocs('p1', { receiptIds: ['owner-exp'] });
+  const batches = Sync.projectDeleteBatches(docs);
+  assert.equal(batches[1].length, 2);
+  assert.equal(batches[1][0].id, batches[1][1].id);
+  await assertSucceeds(commitDeletes(OWNER, batches[0]));
+  await assertSucceeds(commitDeletes(OWNER, batches[1]));
+  const meta = await assertSucceeds(getDoc(doc(db(OWNER), 'receiptMeta', 'owner-exp')));
+  const photo = await assertSucceeds(getDoc(doc(db(OWNER), 'receiptPhotos', 'owner-exp')));
+  assert.equal(meta.exists(), false);
+  assert.equal(photo.exists(), false);
+}));
+
+testSeq('a remaining pair makes deleteProject throw تبقّت صور فواتير', () => seeded(async () => {
+  const box = memory();
+  await box.put(await jpegRow('owner-exp', OWNER));
+  await Store.kick(depsFor(OWNER, box));
+  await assertSucceeds(deleteDoc(doc(db(OWNER), 'projects', 'p1')));
+  const left = await queryMeta(OWNER, { collection: 'receiptMeta', where: [] });
+  assert.equal(left.length > 0, true);
+  assert.throws(() => Photo.leftoverReceipts(left.map(row => row.entryId)), err => err instanceof Error && err.message === 'تبقّت صور فواتير');
+  assert.doesNotThrow(() => Photo.leftoverReceipts([]));
+}));
+
+testSeq('gate off deleteProject issues no receipt query and deletes the project', () => seeded(async () => {
+  Photo.setForTest(false);
+  let reads = 0;
+  await Store.pullMeta({ role: 'owner', uid: OWNER, active: true }, {
+    uid: OWNER,
+    storage: memory(),
+    read() { reads += 1; return []; },
+  });
+  assert.equal(reads, 0);
+  assert.equal(Photo.metaReads({ role: 'owner', uid: OWNER, active: true }, null, null).length, 0);
+  assert.doesNotThrow(() => Photo.leftoverReceipts(['owner-exp']));
+  await assertSucceeds(deleteDoc(doc(db(OWNER), 'projects', 'p2')));
+  const gone = await assertSucceeds(getDoc(doc(db(OWNER), 'projects', 'p2')));
+  assert.equal(gone.exists(), false);
+  const source = fs.readFileSync(path.join(__dirname, '../../public/firebase-client.js'), 'utf8');
+  assert.equal(source.includes("receiptsOn ? await listIds('receiptMeta')"), true);
+  assert.equal(source.includes("await listIds('receiptPhotos')"), false);
 }));

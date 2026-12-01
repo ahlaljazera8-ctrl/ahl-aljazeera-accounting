@@ -568,6 +568,10 @@
     (src.amendmentIds || []).forEach(id => add('subcontractAmendments', id));
     (src.termIds || []).forEach(id => add('subcontractTerms', id));
     if (src.finance) add('projectFinance', projectKey);
+    (src.receiptIds || []).forEach(id => {
+      add('receiptMeta', id);
+      add('receiptPhotos', id);
+    });
     return docs;
   }
 
@@ -576,9 +580,24 @@
     const list = docs || [];
     const project = list.filter(row => row && row.collection === 'projects').slice(0, 1);
     const terms = list.filter(row => row && row.collection === 'subcontractTerms');
-    const rest = list.filter(row => row && row.collection !== 'projects' && row.collection !== 'subcontractTerms');
+    const receiptRows = list.filter(row => row && (row.collection === 'receiptMeta' || row.collection === 'receiptPhotos'));
+    const rest = list.filter(row => row && row.collection !== 'projects' && row.collection !== 'subcontractTerms' && row.collection !== 'receiptMeta' && row.collection !== 'receiptPhotos');
+    /** @type {Map<string, DeleteDoc[]>} */
+    const byId = new Map();
+    receiptRows.forEach(row => {
+      const group = byId.get(row.id) || [];
+      group.push(row);
+      byId.set(row.id, group);
+    });
+    const pairs = [...byId.values()];
     const out = [];
     if (project.length) out.push(project);
+    for (let i = 0; i < pairs.length; i += 200) {
+      /** @type {DeleteDoc[]} */
+      const chunk = [];
+      pairs.slice(i, i + 200).forEach(group => group.forEach(row => chunk.push(row)));
+      if (chunk.length) out.push(chunk);
+    }
     for (let i = 0; i < terms.length; i += 6) out.push(terms.slice(i, i + 6));
     for (let i = 0; i < rest.length; i += 400) out.push(rest.slice(i, i + 400));
     return out;

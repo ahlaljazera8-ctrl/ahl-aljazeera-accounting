@@ -436,15 +436,26 @@ async function closeSession(stillBlocked) {
     }
   }
   const name = db && db.name;
+  const photoUid = !reason && window.ReceiptPhoto && typeof ReceiptPhoto.on === 'function' && ReceiptPhoto.on()
+    ? receiptLogoutUid()
+    : '';
   markSignOutPending(logoutUid());
   sessionEpoch += 1;
   try {
     await closeUserDb();
     if (!reason && name && name.indexOf('aj-u-') === 0) await deleteDb(name);
-    if (!reason && window.ReceiptPhoto && typeof ReceiptPhoto.on === 'function' && ReceiptPhoto.on()) {
-      const photoUid = receiptLogoutUid();
-      if (photoUid) await deleteDb('aj-ph-' + photoUid);
+    if (photoUid) {
+      let keep = false;
+      if (window.ReceiptStore && typeof ReceiptStore.refusedKeepsDb === 'function') {
+        try { keep = await ReceiptStore.refusedKeepsDb({ uid: photoUid }); }
+        catch (e) { keep = false; }
+      }
+      if (!keep) {
+        if (window.ReceiptStore && typeof ReceiptStore.close === 'function') ReceiptStore.close(photoUid);
+        await deleteDb('aj-ph-' + photoUid);
+      }
     }
+    if (window.ReceiptPhoto && typeof ReceiptPhoto.dropCache === 'function') ReceiptPhoto.dropCache();
     await disposeFirebase(true);
     await clearExtraCaches();
   } catch (e) { /* logout still reaches the login message if a step throws */ }
@@ -461,6 +472,9 @@ async function openUserDb(uid) {
   await loadAll();
   if (!get(K.device)) set(K.device, uuid());
   deviceId = get(K.device);
+  if (window.ReceiptPhoto && typeof ReceiptPhoto.on === 'function' && ReceiptPhoto.on() && window.ReceiptStore && typeof ReceiptStore.warm === 'function') {
+    await ReceiptStore.warm({ uid }).catch(() => {});
+  }
 }
 /**
  * @param {SessionFirebase} fb

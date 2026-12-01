@@ -17,6 +17,8 @@
   const inFlight = new Set();
   /** @type {Map<string, ReceiptStorage>} */
   const dbByUid = new Map();
+  /** @type {Map<string, ReceiptLocal>} */
+  const known = new Map();
 
   /**
    * @returns {ReceiptPhotoApi}
@@ -94,7 +96,48 @@
       status: row.status,
     };
     if (row.bytes) copy.bytes = /** @type {ArrayBuffer} */ (asU8(row.bytes).buffer);
+    if (typeof row.createdBy === 'string') copy.createdBy = row.createdBy;
+    if (typeof row.createdAtServer === 'number' && Number.isFinite(row.createdAtServer)) copy.createdAtServer = row.createdAtServer;
+    if (row.saveOffered === true) copy.saveOffered = true;
     return copy;
+  }
+
+  function publishKnown() {
+    const api = photo();
+    if (typeof api.setPhotoIds === 'function') api.setPhotoIds([...known.keys()]);
+  }
+
+  /**
+   * @param {ReceiptLocal | null | undefined} row
+   */
+  function rememberKnown(row) {
+    if (!row || !row.entryId) return;
+    known.set(row.entryId, cloneRow(row));
+  }
+
+  /**
+   * A missing or non-finite mark stays null, which is what a phone has before the first pull.
+   * @param {unknown} current
+   * @returns {number | null}
+   */
+  function watermarkToStore(current) {
+    return typeof current === 'number' && Number.isFinite(current) ? current : null;
+  }
+
+  /**
+   * @param {unknown} ts
+   * @returns {number | null}
+   */
+  function serverMillis(ts) {
+    if (typeof ts === 'number' && Number.isFinite(ts)) return ts;
+    if (ts && typeof /** @type {{ toMillis?: unknown }} */ (ts).toMillis === 'function') {
+      const n = /** @type {{ toMillis: () => number }} */ (ts).toMillis();
+      return typeof n === 'number' && Number.isFinite(n) ? n : null;
+    }
+    if (ts && typeof /** @type {{ seconds?: unknown }} */ (ts).seconds === 'number') {
+      return /** @type {{ seconds: number }} */ (ts).seconds * 1000;
+    }
+    return null;
   }
 
   /**
@@ -111,9 +154,23 @@
 
   /**
    * @param {IDBDatabase} db
+   * @param {string} key
+   * @returns {Promise<unknown>}
+   */
+  async function readStateValue(db, key) {
+    try {
+      return await idbReq(db.transaction('state', 'readonly').objectStore('state').get(key));
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /**
+   * @param {IDBDatabase} db
    * @returns {Promise<void>}
    */
   async function writeState(db) {
+    const mark = watermarkToStore(await readStateValue(db, 'metaWatermark'));
     const rows = await idbReq(db.transaction('photos', 'readonly').objectStore('photos').getAll());
     /** @type {string[]} */
     const queue = [];
@@ -130,7 +187,7 @@
       const store = tx.objectStore('state');
       store.put(queue, 'queue');
       store.put(errors, 'errors');
-      store.put(null, 'metaWatermark');
+      store.put(mark, 'metaWatermark');
       tx.oncomplete = () => ok();
       tx.onerror = () => no(tx.error);
     });
@@ -146,6 +203,8 @@
     if (cached) return cached;
     /** @type {Promise<IDBDatabase> | null} */
     let opening = null;
+    /** @type {IDBDatabase | null} */
+    let handle = null;
     function open() {
       if (!opening) {
         opening = new Promise((ok, no) => {
@@ -155,11 +214,28 @@
             if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos', { keyPath: 'entryId' });
             if (!db.objectStoreNames.contains('state')) db.createObjectStore('state');
           };
-          request.onsuccess = () => ok(request.result);
+          request.onsuccess = () => {
+            handle = request.result;
+            handle.onversionchange = () => {
+              if (handle) handle.close();
+              handle = null;
+              opening = null;
+              dbByUid.delete(uid);
+            };
+            ok(handle);
+          };
           request.onerror = () => { opening = null; no(request.error || new Error('idb')); };
         });
       }
       return opening;
+    }
+    function close() {
+      if (handle) {
+        try { handle.close(); } catch (e) { /* the logout delete still runs */ }
+      }
+      handle = null;
+      opening = null;
+      dbByUid.delete(uid);
     }
     /** @type {ReceiptStorage} */
     const storage = {
@@ -199,7 +275,24 @@
         await pending;
         await writeState(db).catch(() => {});
       },
+      async readKey(key) {
+        const db = await open();
+        const value = await readStateValue(db, key);
+        return value === undefined ? null : value;
+      },
+      async writeKey(key, value) {
+        const db = await open();
+        /** @type {Promise<void>} */
+        const pending = new Promise((ok, no) => {
+          const tx = db.transaction('state', 'readwrite');
+          tx.objectStore('state').put(value, key);
+          tx.oncomplete = () => ok();
+          tx.onerror = () => no(tx.error || new Error('idb'));
+        });
+        await pending;
+      },
     };
+    storage.close = close;
     dbByUid.set(uid, storage);
     return storage;
   }
@@ -291,6 +384,8 @@
     };
     try { await storage.put(row); }
     catch (e) { return 'idb'; }
+    rememberKnown(row);
+    publishKnown();
     return 'kept';
   }
 
@@ -541,6 +636,151 @@
     const storage = storageFor(deps, uidOf(deps));
     if (!storage) return;
     await storage.dropProject(projectId);
+    for (const [id, row] of known) {
+      if (row && row.projectId === projectId) known.delete(id);
+    }
+    publishKnown();
+  }
+
+  /**
+   * @param {string} id
+   * @returns {ReceiptLocal | null}
+   */
+  function knownRow(id) {
+    if (!photo().on()) return null;
+    return known.get(id) || null;
+  }
+
+  /**
+   * @param {ReceiptStoreDeps} [deps]
+   * @returns {Promise<void>}
+   */
+  async function warm(deps) {
+    known.clear();
+    if (!photo().on()) { publishKnown(); return; }
+    const storage = storageFor(deps, uidOf(deps));
+    if (!storage) { publishKnown(); return; }
+    /** @type {ReceiptLocal[]} */
+    let rows;
+    try { rows = await storage.getAll(); }
+    catch (e) { publishKnown(); return; }
+    (rows || []).forEach(rememberKnown);
+    publishKnown();
+  }
+
+  /**
+   * @param {ReceiptStorage} storage
+   * @param {ReceiptMeta & { createdAtServer?: unknown }} remote
+   */
+  async function mergePulled(storage, remote) {
+    if (!remote || typeof remote.entryId !== 'string' || !remote.entryId) return;
+    const rows = await storage.getAll();
+    const local = (rows || []).find(row => row && row.entryId === remote.entryId);
+    if (local && byteLen(local.bytes) > 0) return;
+    /** @type {ReceiptLocal} */
+    const row = {
+      entryId: remote.entryId,
+      projectId: typeof remote.projectId === 'string' ? remote.projectId : '',
+      entryCreatedBy: typeof remote.entryCreatedBy === 'string' ? remote.entryCreatedBy : '',
+      createdAtDevice: typeof remote.createdAtDevice === 'number' ? remote.createdAtDevice : 0,
+      deviceId: typeof remote.deviceId === 'string' ? remote.deviceId : '',
+      mime: 'image/jpeg',
+      width: typeof remote.width === 'number' ? remote.width : 0,
+      height: typeof remote.height === 'number' ? remote.height : 0,
+      sha256: typeof remote.sha256 === 'string' ? remote.sha256 : '',
+      status: 'sent',
+      createdBy: typeof remote.createdBy === 'string' ? remote.createdBy : '',
+    };
+    const stamp = serverMillis(remote.createdAtServer);
+    if (stamp !== null) row.createdAtServer = stamp;
+    if (local && local.saveOffered === true) row.saveOffered = true;
+    await storage.put(row);
+  }
+
+  /**
+   * @param {ReceiptPullUser | null | undefined} user
+   * @param {ReceiptStoreDeps} [deps]
+   * @returns {Promise<void>}
+   */
+  async function pullMeta(user, deps) {
+    if (!photo().on()) return;
+    const d = deps || {};
+    const storage = storageFor(d, uidOf(d) || (user && user.uid) || '');
+    if (!storage || typeof d.read !== 'function') return;
+    /** @type {unknown} */
+    let storedMark = null;
+    /** @type {unknown} */
+    let storedSet = null;
+    if (typeof storage.readKey === 'function') {
+      try {
+        storedMark = await storage.readKey('metaWatermark');
+        storedSet = await storage.readKey('metaReadSet');
+      } catch (e) { return; }
+    }
+    const watermark = watermarkToStore(storedMark);
+    const readSet = typeof storedSet === 'string' ? storedSet : null;
+    const specs = photo().metaReads(user, watermark, readSet);
+    const full = readSet !== photo().metaReadKey(user) || watermark === null;
+    /** @type {number | null} */
+    let maxMs = null;
+    try {
+      for (const spec of specs) {
+        const rows = await d.read(spec);
+        for (const remote of rows || []) {
+          await mergePulled(storage, /** @type {ReceiptMeta & { createdAtServer?: unknown }} */ (remote));
+          const ms = serverMillis(remote && /** @type {{ createdAtServer?: unknown }} */ (remote).createdAtServer);
+          if (ms !== null) maxMs = maxMs === null ? ms : Math.max(maxMs, ms);
+        }
+      }
+    } catch (e) {
+      return;
+    }
+    if (typeof storage.writeKey === 'function') {
+      /** @type {number | null} */
+      let next = watermark;
+      if (full) next = maxMs !== null ? maxMs : watermark;
+      else if (maxMs !== null) next = Math.max(watermark === null ? 0 : watermark, maxMs);
+      if (typeof next === 'number') {
+        try { await storage.writeKey('metaWatermark', next); }
+        catch (e) { /* the rows already merged; the next pull reads the old mark */ }
+      }
+      try { await storage.writeKey('metaReadSet', photo().metaReadKey(user)); }
+      catch (e) { /* same */ }
+    }
+    await warm(d);
+  }
+
+  /**
+   * @param {string} entryId
+   * @param {ReceiptStoreDeps} [deps]
+   * @returns {Promise<void>}
+   */
+  async function noteSaveOffered(entryId, deps) {
+    if (!photo().on() || !entryId) return;
+    const storage = storageFor(deps, uidOf(deps));
+    if (!storage) return;
+    /** @type {ReceiptLocal[]} */
+    let rows;
+    try { rows = await storage.getAll(); }
+    catch (e) { return; }
+    const row = (rows || []).find(item => item && item.entryId === entryId);
+    if (!row || row.saveOffered === true) return;
+    row.saveOffered = true;
+    try { await storage.put(row); }
+    catch (e) { return; }
+    rememberKnown(row);
+  }
+
+  /**
+   * @param {ReceiptStoreDeps} [deps]
+   * @returns {Promise<boolean>}
+   */
+  async function refusedKeepsDb(deps) {
+    if (!photo().on()) return false;
+    const storage = storageFor(deps, uidOf(deps));
+    if (!storage) return false;
+    const rows = await storage.getAll();
+    return (rows || []).some(row => row && row.status === 'refused' && byteLen(row.bytes) > 0 && row.saveOffered !== true);
   }
 
   /**
@@ -558,5 +798,13 @@
     return photo().logoutBlocked(photo().readyToSend(rows, outbox, syncErrors));
   }
 
-  return { attachLocal, kick, dropProject, unsentBlocksLogout, commitReceiptBatch };
+  /**
+   * @param {string} uid
+   */
+  function close(uid) {
+    const cached = uid ? dbByUid.get(uid) : null;
+    if (cached && typeof cached.close === 'function') cached.close();
+  }
+
+  return { attachLocal, kick, dropProject, unsentBlocksLogout, commitReceiptBatch, pullMeta, warm, noteSaveOffered, refusedKeepsDb, knownRow, watermarkToStore, close };
 });
