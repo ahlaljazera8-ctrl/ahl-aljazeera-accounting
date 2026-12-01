@@ -32,7 +32,7 @@ const Ledger = require('../../public/ledger.js');
 const Sync = require('../../public/sync.js');
 
 const SOURCE_ID = 'ahl-aljazeera-accounting';
-const CODE_SHA = '0fea71683a467d87bafac18d708630eff422b6481dfe4bcb2652cc1d7a8f9882';
+const CODE_SHA = '3c26a4346fb7fddc5fc051f96a6c6b5ec839ce6bcbc9f0188606d09fe557b972';
 const OWNER_A = 'owner-a';
 const OWNER_B = 'owner-b';
 const SITE = 'site-1';
@@ -204,9 +204,9 @@ function adminUpdate(projectId, rel, fields) {
   if (res.code !== 200) throw new Error('admin update HTTP ' + res.code);
 }
 
-// The emulator serves accounts:batchGet as GET. Code.gs posts. The wrapper
-// turns that one POST into the GET the emulator implements. Every other
-// call keeps the script's method. A non-local host is refused.
+// The emulator serves accounts:batchGet as GET. Code.gs GETs.
+// A POST is not rewritten. Every other call keeps the script's method.
+// A non-local host is refused.
 function emulatorFetch(h, url, opts) {
   const parsed = new URL(url);
   let method = String(opts.method || 'get').toUpperCase();
@@ -214,16 +214,6 @@ function emulatorFetch(h, url, opts) {
   let dest = url;
   if (parsed.hostname === 'identitytoolkit.googleapis.com') {
     let search = parsed.search;
-    if (parsed.pathname.endsWith('/accounts:batchGet') && method === 'POST') {
-      const body = payload ? JSON.parse(payload) : {};
-      const q = new URLSearchParams();
-      Object.keys(body).forEach(key => {
-        if (body[key] != null) q.set(key, String(body[key]));
-      });
-      search = '?' + q.toString();
-      method = 'GET';
-      payload = null;
-    }
     const auth = localHost('FIREBASE_AUTH_EMULATOR_HOST');
     dest = 'http://' + auth.host + ':' + auth.port + '/identitytoolkit.googleapis.com' + parsed.pathname + search;
   } else if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost') {
