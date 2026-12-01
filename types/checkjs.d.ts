@@ -617,6 +617,8 @@ interface LedgerApi {
   createLedger(initial?: readonly LedgerEntry[]): LedgerBook;
   makeReversal(orig: LedgerEntry, ctx: ReversalCtx): LedgerEntry;
   toCSV(entries: readonly LedgerEntry[], projects: readonly LedgerProject[]): string;
+  csvCell(value: unknown): string;
+  baghdadStamp(ms: unknown): string;
   CSV_COLS: readonly string[];
   canExportCSV(user: LedgerUser): boolean | undefined;
   canCreateProject(user: LedgerUser): boolean | undefined;
@@ -1598,16 +1600,24 @@ interface FoldDoc {
   purpose?: string;
   ledger?: 'labor';
   amount?: number;
+  qty?: number;
   paidAs?: 'payLabor' | 'advanceLabor';
   targetId?: string;
   settlesId?: string;
   reversesId?: string;
   supersedesId?: string;
+  agreementId?: string;
   partyId?: string;
   projectId?: string;
   currency?: 'IQD' | 'USD';
   txnDate?: string;
+  description?: string;
+  method?: string;
   kind?: 'body' | 'appr' | 'rej' | 'sup' | 'rev' | 'revw' | 'stl';
+  createdBy?: string;
+  createdByName?: string;
+  createdAtDevice?: number;
+  createdAtServer?: number | null;
 }
 
 interface BalanceFilter {
@@ -1727,10 +1737,180 @@ interface AccountsApi {
     overLimitIds: readonly string[];
   };
   periodBounds(kind: 'week' | 'month', day: string): { periodStart: string; periodEnd: string } | null;
+  projectContractRows(
+    projectId: string,
+    txns: readonly FoldDoc[] | null | undefined,
+    syncErrors: Readonly<Record<string, unknown>> | null | undefined,
+    start: string,
+  ): ProjectContractRow[];
+}
+
+type ExportSource = 'entry' | 'contractTxn' | 'agreement' | 'legacyContract';
+type ExportBucket = 'received' | 'spent' | 'none';
+type DateSource = 'own' | 'server' | 'phone' | 'none';
+type ContractLink = 'own' | 'chain' | 'none';
+
+/** Machine keys. PR-3 maps them to approved Arabic words. `sent` is the r6 addendum. */
+type StatusKey =
+  | 'approved'
+  | 'rejected'
+  | 'reversed'
+  | 'pending'
+  | 'unreviewed'
+  | 'unsent'
+  | 'overRefund'
+  | 'overDeduct'
+  | 'sent'
+  | 'entryReversal'
+  | 'entryReversed'
+  | 'revMarker'
+  | 'rejMarker'
+  | 'revwMarker'
+  | 'supNew'
+  | 'supReplaced'
+  | 'preStart'
+  | 'dateServer'
+  | 'datePhone';
+
+type EntryDoc = LedgerEntry;
+type ProjectDoc = LedgerProject;
+type ForemanMoveDoc = ForemanMove;
+
+interface AgreementDoc {
+  id: string;
+  partyId?: string;
+  projectId?: string;
+  method?: string;
+  description?: string;
+  lumpAmount?: number;
+  unitRate?: number;
+  unitQty?: number;
+  dayRate?: number;
+  milestoneAmount?: number;
+  reversesId?: string;
+  createdBy?: string;
+  createdByName?: string;
+  createdAtDevice?: number;
+  createdAtServer?: number | null;
+}
+
+interface ProjectExportInput {
+  user: LedgerUser;
+  projectId: string;
+  projects: ReadonlyArray<ProjectDoc>;
+  entries: ReadonlyArray<EntryDoc>;
+  accountTxns: ReadonlyArray<FoldDoc>;
+  agreements: ReadonlyArray<AgreementDoc>;
+  parties: ReadonlyArray<{ id: string; name?: string }>;
+  foremen: ReadonlyArray<{ id: string; name?: string; projectId?: string }>;
+  foremanMoves: ReadonlyArray<ForemanMoveDoc>;
+  syncErrors: Readonly<Record<string, unknown>>;
+  outbox: ReadonlyArray<string>;
+  start: string;
+  contractValue: number | null;
+  legacyCards: ReadonlyArray<{
+    id: string;
+    name: string;
+    agreed: number | null;
+    paid: number | null;
+    remaining: number | null;
+  }>;
+  screen?: { received: number; spent: number; due: number };
+}
+
+interface ProjectExportRow {
+  source: ExportSource;
+  id: string;
+  date: string;
+  dateSource: DateSource;
+  projectId: string;
+  projectName: string;
+  person: string;
+  contract: string;
+  contractLink: ContractLink;
+  typeKey: string;
+  qty: number | null;
+  amount: number | null;
+  signedAmount: number;
+  dueEffect: number;
+  bucket: ExportBucket;
+  description: string;
+  isReversal: boolean;
+  reversesId: string;
+  reversedById: string;
+  statusKeys: StatusKey[];
+  enteredBy: string;
+  enteredAt: string;
+  linkedId: string;
+  custodyForemanId: string;
+  custodyForeman: string;
+}
+
+interface ProjectExportPerson {
+  partyId: string;
+  name: string;
+  net: number;
+  projectBasis: number;
+  approvedLabor: number;
+  payments: number;
+  advancesPaid: number;
+  cashReturned: number;
+  refunds: number;
+  deductions: number;
+  openAdvances: number;
+}
+
+interface ProjectExportForeman {
+  foremanId: string;
+  name: string;
+  otherProject: boolean;
+  remaining: number;
+  owedToForeman: number;
+  spentHere: number;
+}
+
+interface ProjectExportSummary {
+  projectId: string;
+  projectName: string;
+  received: number;
+  spent: number;
+  due: number;
+  totalCost: number;
+  profit: number;
+  refusedEntries: number;
+  refusedContractDocs: number;
+  people: ProjectExportPerson[];
+  peopleNetSum: number;
+  peopleBasisSum: number;
+  balanceDiff: number;
+  foremen: ProjectExportForeman[];
+  contractValue: number | null;
+  legacyCards: ProjectExportInput['legacyCards'];
+  checks: { receivedRows: number; spentRows: number; dueRows: number; ok: boolean };
+  start: string | null;
+}
+
+interface ProjectExport {
+  rows: ProjectExportRow[];
+  summary: ProjectExportSummary;
+}
+
+interface ProjectExportApi {
+  buildProjectExport(input: ProjectExportInput): ProjectExport | null;
+}
+
+interface ProjectContractRow {
+  id: string;
+  partyId: string;
+  purpose: string;
+  cash: number;
+  approved: number;
+  deduct: number;
 }
 
 interface Window {
   Ledger: LedgerApi;
+  ProjectExport?: ProjectExportApi;
   Accounts: AccountsApi;
   AJ: any;
   FIREBASE_CONFIG: any;

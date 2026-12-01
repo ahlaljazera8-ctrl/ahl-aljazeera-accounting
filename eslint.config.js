@@ -233,6 +233,7 @@ module.exports = [
       'public/people-dir.js',
       'public/receipt-photo.js',
       'public/receipt-store.js',
+      'public/project-export.js',
     ],
     languageOptions: {
       ecmaVersion: 2022,
