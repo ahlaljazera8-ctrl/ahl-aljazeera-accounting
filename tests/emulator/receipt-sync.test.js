@@ -317,6 +317,33 @@ testSeq('usage count grows by 1 and bytes grow by the photo size', () => seeded(
   assert.equal(usage.data().lastEntryId, 'owner-exp');
 }));
 
+testSeq('three commitReceiptBatch calls by the same owner on the same day update the usage total', () => seeded(async () => {
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    const d = ctx.firestore();
+    const entry = (id) => setDoc(doc(d, 'ledgerEntries', id), {
+      id, projectId: 'p1', direction: 'expense', entryType: 'materials', amount: 1000, currency: 'IQD',
+      entryDate: '2026-10-30', isReversal: false, createdAtDevice: 1700000000000, createdAtServer: new Date(),
+      createdBy: OWNER, deviceId: 'dev-' + OWNER,
+    });
+    await entry('owner-2');
+    await entry('owner-3');
+  });
+  const first = await jpegRow('owner-exp', OWNER, { bytes: new Uint8Array(40) });
+  const second = await jpegRow('owner-2', OWNER, { bytes: new Uint8Array(24) });
+  const third = await jpegRow('owner-3', OWNER, { bytes: new Uint8Array(16) });
+  await assertSucceeds(Store.commitReceiptBatch(firestore, db(OWNER), Photo.buildBatch(first, OWNER)));
+  await assertSucceeds(Store.commitReceiptBatch(firestore, db(OWNER), Photo.buildBatch(second, OWNER)));
+  await assertSucceeds(Store.commitReceiptBatch(firestore, db(OWNER), Photo.buildBatch(third, OWNER)));
+  const usage = await assertSucceeds(getDoc(doc(db(OWNER), 'receiptUsage', 'total')));
+  assert.equal(usage.data().count, 3);
+  assert.equal(usage.data().bytes, 80);
+  assert.equal(usage.data().lastEntryId, 'owner-3');
+  for (const id of ['owner-exp', 'owner-2', 'owner-3']) {
+    const meta = await assertSucceeds(getDoc(doc(db(OWNER), 'receiptMeta', id)));
+    assert.equal(meta.exists(), true);
+  }
+}));
+
 testSeq('a 700001-byte payload is never sent', () => seeded(async () => {
   const box = memory();
   await box.put(await jpegRow('owner-exp', OWNER, { bytes: new Uint8Array(700001) }));
@@ -368,10 +395,9 @@ async function commitDeletes(uid, rows) {
   await batch.commit();
 }
 
-// A second commitReceiptBatch in one emulator database is denied at the usage
-// rule (FieldValue.increment against the existing total). The read tests seed
-// the two receipt docs the same way seed() writes the ledger. The create path
-// stays on the single-upload tests above.
+// The owner pull, the site pull, and the viewer read seed their receipt docs
+// with the rules disabled. The rules-on write path is the three-upload test
+// above: three real commitReceiptBatch calls from an empty total.
 async function seedReceipts() {
   const rows = [await jpegRow('owner-exp', OWNER), await jpegRow('own-exp', SITE)];
   await testEnv.withSecurityRulesDisabled(async ctx => {

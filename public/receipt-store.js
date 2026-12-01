@@ -481,7 +481,7 @@
       bytes: fs.increment(data.byteLength),
       count: fs.increment(1),
       lastEntryId: batch.usage.lastEntryId,
-    });
+    }, { merge: true });
     return write.commit();
   }
 
