@@ -661,7 +661,9 @@ test('T-R15 setupAfterPaste installs one daily trigger and one 6-hour trigger', 
   assert.equal(h.fetches.some(item => item.url.indexOf(':batchWrite') >= 0 || item.url.indexOf('batchCreate') >= 0), false);
   const probe = h.fetches.filter(item => item.url.indexOf('batchGet') >= 0);
   assert.equal(probe.length, 1);
-  assert.equal(probe[0].body.maxResults, 1);
+  assert.equal(new URL(probe[0].url).searchParams.get('maxResults'), '1');
+  assert.equal(probe[0].method, 'get');
+  assert.equal(probe[0].body, null);
   h.ctx.setupAfterPaste();
   const handlers = name => h.triggers.filter(item => item.getHandlerFunction() === name);
   assert.equal(handlers('dailyBackup').length, 1);
@@ -669,6 +671,91 @@ test('T-R15 setupAfterPaste installs one daily trigger and one 6-hour trigger', 
   assert.equal(handlers('dailyBackup')[0].spec.hour, 3);
   assert.equal(handlers('incrementalBackup').length, 1);
   assert.equal(handlers('incrementalBackup')[0].spec.hours, 6);
+});
+
+test('T-R20 batchGet is GET with query params and no payload', () => {
+  function answer(code, json) {
+    const text = json == null ? '' : JSON.stringify(json);
+    return {
+      getResponseCode() { return code; },
+      getContentText() { return text; },
+    };
+  }
+  function assertGet(call, query) {
+    assert.equal(call.opts.method, 'get');
+    assert.equal(Object.prototype.hasOwnProperty.call(call.opts, 'payload'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(call.opts, 'contentType'), false);
+    assert.equal(call.opts.muteHttpExceptions, true);
+    assert.equal(call.opts.headers.Authorization, 'Bearer test-oauth-token');
+    assert.equal(call.opts.headers['Content-Type'], undefined);
+    assert.equal(call.opts.headers['content-type'], undefined);
+    const url = new URL(call.url);
+    assert.equal(url.pathname.endsWith('/accounts:batchGet'), true);
+    Object.keys(query).forEach(key => assert.equal(url.searchParams.get(key), query[key]));
+    return url;
+  }
+
+  const h = createHarness();
+  const calls = [];
+  h.ctx.UrlFetchApp.fetch = (url, opts) => {
+    calls.push({ url, opts: opts || {} });
+    if (calls.length === 1) {
+      return answer(200, {
+        users: [{ localId: 'u1', email: 'a@example.invalid' }],
+        nextPageToken: 'p+2/x',
+      });
+    }
+    return answer(200, { users: [{ localId: 'u2', email: 'b@example.invalid' }] });
+  };
+  const listed = h.ctx.listAuthUsers_();
+  assert.equal(calls.length, 2);
+  const first = assertGet(calls[0], { maxResults: '1000' });
+  assert.equal(first.searchParams.has('nextPageToken'), false);
+  const second = assertGet(calls[1], { maxResults: '1000', nextPageToken: 'p+2/x' });
+  assert.equal(second.search, '?maxResults=1000&nextPageToken=p%2B2%2Fx');
+  assert.equal(listed.users.length, 2);
+  assert.equal(listed.users[0].localId, 'u1');
+  assert.equal(listed.users[1].localId, 'u2');
+  assert.equal(listed.forbidden, false);
+
+  calls.length = 0;
+  h.logs.length = 0;
+  h.ctx.UrlFetchApp.fetch = (url, opts) => {
+    calls.push({ url, opts: opts || {} });
+    return answer(200, { users: [] });
+  };
+  h.ctx.probeAuth_();
+  assert.equal(calls.length, 1);
+  assertGet(calls[0], { maxResults: '1' });
+  assert.ok(h.logs.indexOf('[auth probe] direct') >= 0);
+
+  calls.length = 0;
+  h.logs.length = 0;
+  h.ctx.UrlFetchApp.fetch = (url, opts) => {
+    calls.push({ url, opts: opts || {} });
+    if (calls.length === 1) return answer(403, { error: { message: 'forbidden' } });
+    return answer(200, { users: [] });
+  };
+  h.ctx.probeAuth_();
+  assert.equal(calls.length, 2);
+  assertGet(calls[0], { maxResults: '1' });
+  assertGet(calls[1], { maxResults: '1' });
+  assert.equal(calls[1].opts.headers['X-Goog-User-Project'], h.ctx.CONFIG.projectId);
+  assert.ok(h.logs.indexOf('[auth probe] user-project') >= 0);
+
+  calls.length = 0;
+  const ct = h.ctx.checkedTarget_(DRILL);
+  h.ctx.UrlFetchApp.fetch = (url, opts) => {
+    calls.push({ url, opts: opts || {} });
+    return answer(200, { users: [] });
+  };
+  h.ctx.assertAuthEmpty_(ct);
+  assert.equal(calls.length, 1);
+  const emptyUrl = assertGet(calls[0], { maxResults: '1' });
+  assert.equal(emptyUrl.pathname, '/v1/projects/' + DRILL + '/accounts:batchGet');
+
+  h.ctx.UrlFetchApp.fetch = () => answer(200, { users: [{ localId: 'u', email: 'u@example.invalid' }] });
+  assert.throws(() => h.ctx.assertAuthEmpty_(ct), /target not empty/);
 });
 
 test('T-R16 the first incremental uses the ledger cursor and reads the other collections once', () => {

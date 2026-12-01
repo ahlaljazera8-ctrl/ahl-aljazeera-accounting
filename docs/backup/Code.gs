@@ -184,20 +184,7 @@ function targetResource_(ct, sourceName) {
   return 'projects/' + ct.id + '/databases/' + CONFIG.databaseId + '/documents/' + relOf_(sourceName);
 }
 
-function fetchAny_(url, method, payload, extraHeaders) {
-  var headers = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() };
-  if (extraHeaders) {
-    Object.keys(extraHeaders).forEach(function (k) {
-      headers[k] = extraHeaders[k];
-    });
-  }
-  var opts = {
-    method: method || 'get',
-    headers: headers,
-    muteHttpExceptions: true,
-    contentType: 'application/json',
-  };
-  if (payload != null) opts.payload = JSON.stringify(payload);
+function fetchResponse_(url, opts) {
   for (var attempt = 0; attempt < 4; attempt++) {
     var res = UrlFetchApp.fetch(url, opts);
     var code = res.getResponseCode();
@@ -217,6 +204,40 @@ function fetchAny_(url, method, payload, extraHeaders) {
     return { code: code, text: text, json: json };
   }
   throw new Error('Retries exhausted: ' + url);
+}
+
+function fetchAny_(url, method, payload, extraHeaders) {
+  var headers = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() };
+  if (extraHeaders) {
+    Object.keys(extraHeaders).forEach(function (k) {
+      headers[k] = extraHeaders[k];
+    });
+  }
+  var opts = {
+    method: method || 'get',
+    headers: headers,
+    muteHttpExceptions: true,
+    contentType: 'application/json',
+  };
+  if (payload != null) opts.payload = JSON.stringify(payload);
+  return fetchResponse_(url, opts);
+}
+
+function batchGetAccounts_(root, query, extraHeaders) {
+  var q = 'maxResults=' + encodeURIComponent(String(query.maxResults));
+  if (query.nextPageToken) q += '&nextPageToken=' + encodeURIComponent(query.nextPageToken);
+  var url = root + '/accounts:batchGet?' + q;
+  var headers = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() };
+  if (extraHeaders) {
+    Object.keys(extraHeaders).forEach(function (k) {
+      headers[k] = extraHeaders[k];
+    });
+  }
+  return fetchResponse_(url, {
+    method: 'get',
+    headers: headers,
+    muteHttpExceptions: true,
+  });
 }
 
 function fetchJson_(url, method, payload, extraHeaders) {
@@ -828,9 +849,9 @@ function listAuthUsers_() {
   var token = null;
   var root = sourceAuthRoot_();
   do {
-    var body = { maxResults: 1000 };
-    if (token) body.nextPageToken = token;
-    var res = fetchAny_(root + '/accounts:batchGet', 'post', body);
+    var query = { maxResults: 1000 };
+    if (token) query.nextPageToken = token;
+    var res = batchGetAccounts_(root, query);
     if (res.code === 403) return { forbidden: true, users: [] };
     if (res.code !== 200) throw new Error('HTTP ' + res.code);
     var page = (res.json && res.json.users) || [];
@@ -891,14 +912,13 @@ function latestBackupOut_() {
 }
 
 function probeAuth_() {
-  var url = sourceAuthRoot_() + '/accounts:batchGet';
-  var res = fetchAny_(url, 'post', { maxResults: 1 });
+  var res = batchGetAccounts_(sourceAuthRoot_(), { maxResults: 1 });
   if (res.code === 200) {
     Logger.log('[auth probe] direct');
     return;
   }
   if (res.code === 403) {
-    var again = fetchAny_(url, 'post', { maxResults: 1 }, { 'X-Goog-User-Project': CONFIG.projectId });
+    var again = batchGetAccounts_(sourceAuthRoot_(), { maxResults: 1 }, { 'X-Goog-User-Project': CONFIG.projectId });
     if (again.code === 200) {
       Logger.log('[auth probe] user-project');
       return;
@@ -1291,7 +1311,7 @@ function assertNoReset_(options) {
 }
 
 function assertAuthEmpty_(ct) {
-  var res = fetchAny_(targetAuthRoot_(ct) + '/accounts:batchGet', 'post', { maxResults: 1 });
+  var res = batchGetAccounts_(targetAuthRoot_(ct), { maxResults: 1 });
   if (res.code !== 200) throw new Error('target not empty or unreachable: ' + MSG.notEmpty);
   var users = (res.json && res.json.users) || [];
   if (users.length) throw new Error('target not empty: ' + MSG.notEmpty);

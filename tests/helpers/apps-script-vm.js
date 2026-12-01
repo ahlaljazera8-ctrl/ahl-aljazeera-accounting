@@ -379,15 +379,20 @@ function createHarness() {
 
   function auth(url, method, body) {
     const match = url.pathname.match(/^\/v1\/projects\/([^/]+)\/accounts:(batchGet|batchCreate)$/);
-    if (!match || method !== 'post') throw new Error('bad auth url ' + url.pathname);
+    if (!match) throw new Error('bad auth url ' + url.pathname);
     const project = decodeURIComponent(match[1]);
     const op = match[2];
+    if (op === 'batchCreate' && method !== 'post') throw new Error('bad auth url ' + url.pathname);
+    if (op === 'batchGet' && method !== 'get' && method !== 'post') throw new Error('bad auth url ' + url.pathname);
     if (!authDb[project]) authDb[project] = [];
     if (op === 'batchGet') {
       if (hooks.throwOnBatchGet) throw new Error('injected auth failure');
       if (hooks.authHttp === 403) return response(403, { error: { message: 'forbidden' } });
-      const max = body && body.maxResults ? body.maxResults : 1000;
-      const start = body && body.nextPageToken ? Number(body.nextPageToken) : 0;
+      const fromQuery = method === 'get';
+      const maxRaw = fromQuery ? url.searchParams.get('maxResults') : body && body.maxResults;
+      const tokenRaw = fromQuery ? url.searchParams.get('nextPageToken') : body && body.nextPageToken;
+      const max = maxRaw ? Number(maxRaw) : 1000;
+      const start = tokenRaw ? Number(tokenRaw) : 0;
       const slice = authDb[project].slice(start, start + max);
       const next = start + max < authDb[project].length ? String(start + max) : undefined;
       return response(200, { users: slice, nextPageToken: next });
