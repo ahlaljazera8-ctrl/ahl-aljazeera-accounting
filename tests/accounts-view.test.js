@@ -1035,3 +1035,80 @@ test('a custom range shows the same project chips and named cards, and hides the
     UI.writeAccountScope({ scope: 'all', projectId: '', periodKind: 'week', anchorDate: '2026-11-16' });
   }
 });
+
+test('a pill tap clears an invalid statement draft and shows the stored day', () => {
+  store.parties = [{ id: 'p1', name: 'حسن' }];
+  installView();
+  UI.onClick(/** @type {any} */ ({ id: '', disabled: false, dataset: { acperiod: 'week' } }));
+  UI.writeAccountScope({ scope: 'all', projectId: '', periodKind: 'week', anchorDate: '2026-11-16' });
+  function paint() {
+    const model = ownerModel();
+    model.screen.tab = 'statement';
+    return UI.accountHtml(model, 'p1');
+  }
+  try {
+    UI.onInput(/** @type {any} */ ({ id: 'statement-from', value: '2026-02-31', selectionStart: 10 }));
+    const drafted = paint();
+    assert.equal(drafted.includes('value="2026-02-31"'), true);
+    assert.equal(UI.readAccountScope().anchorDate, '2026-11-16');
+    UI.onClick(/** @type {any} */ ({ id: '', disabled: false, dataset: { acperiod: 'week' } }));
+    const week = paint();
+    assert.equal(week.includes('value="2026-11-16"'), true);
+    assert.equal(week.includes('value="2026-02-31"'), false);
+    assert.equal(UI.readAccountScope().anchorDate, '2026-11-16');
+    assert.equal(UI.readAccountScope().periodKind, 'week');
+    UI.onInput(/** @type {any} */ ({ id: 'statement-from', value: '2026-02-31', selectionStart: 10 }));
+    UI.onClick(/** @type {any} */ ({ id: '', disabled: false, dataset: { acperiod: 'month' } }));
+    const month = paint();
+    assert.equal(month.includes('value="2026-11-16"'), true);
+    assert.equal(month.includes('value="2026-02-31"'), false);
+    assert.equal(UI.readAccountScope().anchorDate, '2026-11-16');
+    assert.equal(UI.readAccountScope().periodKind, 'month');
+  } finally {
+    UI.onClick(/** @type {any} */ ({ id: '', disabled: false, dataset: { acperiod: 'week' } }));
+    UI.writeAccountScope({ scope: 'all', projectId: '', periodKind: 'week', anchorDate: '2026-11-16' });
+  }
+});
+
+test('statementCaret stays null unless the active field is a statement date', () => {
+  const prevDoc = g.document;
+  /** @type {Record<string, { id: string, selectionStart: number }>} */
+  const fields = {};
+  for (const id of ['amt', 'desc', 'party', 'statement-from', 'statement-to']) {
+    const caret = id === 'statement-from' ? 4 : id === 'statement-to' ? 6 : 2;
+    fields[id] = { id, selectionStart: caret };
+  }
+  g.document = {
+    activeElement: fields.amt,
+    querySelector: sel => fields[String(sel || '').replace(/^#/, '')] || null,
+  };
+  try {
+    for (const id of ['amt', 'desc', 'party']) {
+      g.document.activeElement = fields[id];
+      assert.equal(UI.statementCaret(), null, id);
+    }
+    g.document.activeElement = fields['statement-from'];
+    assert.deepEqual(UI.statementCaret(), { id: 'statement-from', caret: 4 });
+    g.document.activeElement = fields['statement-to'];
+    assert.deepEqual(UI.statementCaret(), { id: 'statement-to', caret: 6 });
+  } finally {
+    g.document = prevDoc;
+  }
+});
+
+test('pins the accepted behaviour: one named project plus an orphan id keeps the name row and the orphan figures', () => {
+  g.AccountStatement = require('../public/accounts-statement.js');
+  installRealMoney();
+  weekScope();
+  store.parties = [{ id: 'p1', name: 'حسن' }];
+  store.projects = [{ id: 'a', name: 'A' }];
+  store.agreements = [];
+  store.accountTxns = [...approved('m-a', 700000, 'a'), ...approved('m-gone', 100000, 'gone')];
+  const html = statementPage();
+  const cards = splitCards(html, '<div class="card" data-st-card="1">');
+  assert.equal(cards.length, 1, html);
+  assert.equal(cards[0].includes('<span>المشروع</span><b>A</b>'), true, cards[0]);
+  assert.equal(cards[0].includes(owed(800000, true)), true, cards[0]);
+  assert.equal(html.includes('data-acproj="a"'), true, html);
+  assert.equal(html.includes('data-acproj="gone"'), false);
+});
