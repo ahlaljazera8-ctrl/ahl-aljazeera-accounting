@@ -424,3 +424,15 @@ Statuses above stay as they are. This file does not say the app is pstack-compli
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bug-fix`      | `batchGetAccounts_` builds a GET `accounts:batchGet` URL and returns `fetchResponse_`. The roster, the probe, and the empty-auth check use it. Proof is `T-R20` in `tests/backup-script.test.js`.                                                             |
 | `opening-a-pr` | One draft pull request against `main`, [#125](https://github.com/ahlaljazera8-ctrl/ahl-aljazeera-accounting/pull/125). The body keeps the post-merge paste step. It waits for Ameer. It does not merge, it does not deploy, and it does not paste the script. |
+
+## Project export PR-1
+
+Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». `public/` changes, so the service worker is `aj-p0-v92`. `firestore.rules` is not edited. Nothing is deployed and `docs/backup/Code.gs` is not pasted. Do not merge. Do not deploy.
+
+`public/project-export.js` is a pure builder. `buildProjectExport` returns machine keys. The draft is [#126](https://github.com/ahlaljazera8-ctrl/ahl-aljazeera-accounting/pull/126). It waits for Ameer.
+
+| Skill          | This pull request                                                                                                                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `feature`      | The builder, `Accounts.projectContractRows`, and the node tests in `tests/project-export.test.js`. No screen, no CSV text, no Arabic chrome.                                                        |
+| `architect`    | Sketch `ec5b74b33e7eef2c64f95e0f121e495691b2cb8e7c36e10ef198a3839de1d266` plus the `sent` addendum `c1f662113df363a6bf616896eec39e4c69f975b4dd5e58b4d6b1810adecea4f2`, kept by the r6 final review. |
+| `opening-a-pr` | One draft pull request against `main`. It waits for Ameer. It does not merge and it does not deploy.                                                                                                |

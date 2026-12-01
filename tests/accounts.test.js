@@ -1659,3 +1659,53 @@ test('T-C11 a ملغى advance before the start counts once, and a later return 
   assert.equal(stillLive, 80000);
   assert.equal(Accounts.projectCost('p', stillLive, advance, null, SHIPPED), 160000);
 });
+
+test('projectContractRows sums to projectCost and projectDue; per-party sum = basis', () => {
+  const rows = [
+    tcRow({ id: 'm-a', purpose: 'laborQty', partyId: 'a' }),
+    tcRow({ id: 'appr-a', purpose: 'approveLabor', kind: 'appr', targetId: 'm-a', partyId: 'a', amount: 100000 }),
+    tcRow({ id: 'pay-a', purpose: 'payLabor', partyId: 'a', amount: 30000, txnDate: '2026-11-01' }),
+    tcRow({ id: 'adv-a', purpose: 'advanceLabor', partyId: 'a', amount: 5000, txnDate: '2026-10-01' }),
+    tcRow({ id: 'ret-a', purpose: 'returnAdvance', partyId: 'a', targetId: 'adv-a', amount: 1000 }),
+    tcRow({ id: 'ref-a', purpose: 'refundLabor', partyId: 'a', targetId: 'pay-a', amount: 2000 }),
+    tcRow({ id: 'ded-a', purpose: 'deduct', partyId: 'a', targetId: 'appr-a', amount: 4000, txnDate: '2026-11-30' }),
+    tcRow({ id: 'ad-a', purpose: 'approveDeduct', kind: 'appr', partyId: 'a', targetId: 'ded-a' }),
+    tcRow({ id: 'm-b', purpose: 'laborQty', partyId: 'b' }),
+    tcRow({ id: 'appr-b', purpose: 'approveLabor', kind: 'appr', targetId: 'm-b', partyId: 'b', amount: 70000 }),
+    tcRow({ id: 'early', purpose: 'laborQty', partyId: 'a' }),
+    tcRow({ id: 'appr-early', purpose: 'approveLabor', kind: 'appr', targetId: 'early', partyId: 'a', amount: 9000, txnDate: '2026-11-20' }),
+    tcRow({ id: 'usd', purpose: 'laborQty', partyId: 'a', currency: 'USD' }),
+    tcRow({ id: 'appr-usd', purpose: 'approveLabor', kind: 'appr', targetId: 'usd', partyId: 'a', amount: 8000, currency: 'USD' }),
+    tcRow({ id: 'other', purpose: 'payLabor', projectId: 'other', partyId: 'a', amount: 6000 }),
+    tcRow({ id: 'blank', purpose: 'payLabor', partyId: '', amount: 3000 }),
+    tcRow({ id: 'dead', purpose: 'laborQty', partyId: 'a' }),
+    doc({ id: 'rej_dead', kind: 'rej', targetId: 'dead' }),
+  ];
+  const listed = Accounts.projectContractRows('p', rows, null, SHIPPED);
+  const contract = { approved: 0, paid: 0, advances: 0, returned: 0, refunded: 0, deducts: 0 };
+  /** @type {Record<string, number>} */
+  const basis = {};
+  for (const row of listed) {
+    assert.equal(typeof row.partyId, 'string');
+    if (row.purpose === 'payLabor') contract.paid += row.cash;
+    else if (row.purpose === 'advanceLabor') contract.advances += row.cash;
+    else if (row.purpose === 'returnAdvance') contract.returned += -row.cash;
+    else if (row.purpose === 'refundLabor') contract.refunded += -row.cash;
+    else if (row.purpose === 'approveLabor') contract.approved += row.approved;
+    else contract.deducts += row.deduct;
+    basis[row.partyId] = (basis[row.partyId] || 0) + row.approved - row.deduct - row.cash;
+  }
+  const legacy = 25000;
+  assert.equal(legacy + contract.paid + contract.advances - contract.returned - contract.refunded, Accounts.projectCost('p', legacy, rows, null, SHIPPED));
+  assert.equal(
+    contract.approved - contract.paid - contract.advances + contract.returned + contract.refunded - contract.deducts,
+    Accounts.projectDue('p', rows, null, SHIPPED),
+  );
+  assert.equal(basis.a, 64000);
+  assert.equal(basis.b, 70000);
+  assert.equal(basis[''], -3000);
+  const partySum = Object.keys(basis).reduce((sum, id) => sum + basis[id], 0);
+  assert.equal(partySum, Accounts.projectDue('p', rows, null, SHIPPED));
+  const ids = listed.map(row => row.id);
+  for (const id of ['appr-early', 'appr-usd', 'other', 'rej_dead', 'dead', 'm-a']) assert.equal(ids.includes(id), false, id);
+});

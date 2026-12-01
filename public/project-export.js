@@ -1,0 +1,959 @@
+// Pure project-export builder. Machine keys only. No DOM, no set, no queueDoc, no Firestore.
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory(
+      /** @type {LedgerApi} */ (require('./ledger.js')),
+      /** @type {AccountsApi} */ (require('./accounts.js')),
+      /** @type {AccountsViewApi} */ (require('./accounts-view.js')),
+    );
+  } else {
+    const host = /** @type {Window} */ (root);
+    host.ProjectExport = factory(host.Ledger, host.Accounts, /** @type {AccountsViewApi} */ (host.AccountsView));
+  }
+})(typeof self !== 'undefined' ? self : /** @type {Window} */ (/** @type {unknown} */ (this)), /**
+ * @param {LedgerApi} Ledger
+ * @param {AccountsApi} Accounts
+ * @param {AccountsViewApi} AccountsView
+ * @returns {ProjectExportApi}
+ */ function (Ledger, Accounts, AccountsView) {
+  'use strict';
+
+  const DAY = /^\d{4}-\d{2}-\d{2}$/;
+  /** @type {Record<ExportSource, number>} */
+  const SOURCE_ORDER = { entry: 0, contractTxn: 1, agreement: 2, legacyContract: 3 };
+
+  /**
+   * @typedef {{
+   *   id?: string,
+   *   txnDate?: string,
+   *   entryDate?: unknown,
+   *   createdAtServer?: number | null,
+   *   createdAtDevice?: unknown,
+   *   purpose?: string,
+   *   kind?: string,
+   *   agreementId?: string,
+   *   targetId?: string,
+   *   settlesId?: string,
+   *   reversesId?: string,
+   *   supersedesId?: string,
+   *   partyId?: string,
+   *   projectId?: string,
+   *   description?: string,
+   *   amount?: number,
+   *   qty?: number,
+   *   method?: string,
+   *   isReversal?: boolean,
+   *   reversesEntryId?: string,
+   *   subcontractId?: string,
+   *   foremanId?: string,
+   *   partyName?: string,
+   *   direction?: string,
+   *   entryType?: string,
+   *   createdByName?: string,
+   *   currency?: string,
+   * }} AnyDoc
+   * @typedef {{
+   *   input: ProjectExportInput,
+   *   pid: string,
+   *   projectName: string,
+   *   index: RowIndex,
+   *   counted: LedgerEntry[],
+   *   effects: Map<string, ProjectContractRow>,
+   *   basisByParty: Map<string, number>,
+   *   balancesAll: Balance,
+   *   foremenById: Map<string, { id: string, name?: string, projectId?: string }>,
+   *   agreementsById: Map<string, AgreementDoc>,
+   *   partiesById: Map<string, { id: string, name?: string }>,
+   *   outbox: Set<string>,
+   *   errors: Record<string, unknown>,
+   *   start: string,
+   *   reversedEntryIds: Set<string>,
+   *   currentSource: ExportSource,
+   * }} Ctx
+   */
+
+  /**
+   * @param {ProjectExportInput} input
+   * @returns {ProjectExport | null}
+   */
+  function buildProjectExport(input) {
+    if (!input || !input.user || !Ledger.canExportCSV(input.user)) return null;
+    const pid = typeof input.projectId === 'string' ? input.projectId : '';
+    const project = (input.projects || []).find(item => item && item.id === pid);
+    if (!project || !pid) return null;
+    const ctx = makeCtx(input, pid, typeof project.name === 'string' ? project.name : '');
+    const rows = entryRows(ctx).concat(contractTxnRows(ctx), agreementRows(ctx), legacyCardRows(ctx));
+    rows.sort(compareRows);
+    const figs = figures(ctx);
+    const people = peopleOf(ctx);
+    const refused = refusedCounts(ctx);
+    const screen = input.screen;
+    return {
+      rows,
+      summary: {
+        projectId: pid,
+        projectName: ctx.projectName,
+        received: figs.received,
+        spent: figs.spent,
+        due: figs.due,
+        totalCost: figs.totalCost,
+        profit: figs.profit,
+        refusedEntries: refused.refusedEntries,
+        refusedContractDocs: refused.refusedContractDocs,
+        people: people.people,
+        peopleNetSum: people.peopleNetSum,
+        peopleBasisSum: people.peopleBasisSum,
+        balanceDiff: people.balanceDiff,
+        foremen: foremenOf(ctx),
+        contractValue: typeof input.contractValue === 'number' ? input.contractValue : null,
+        legacyCards: legacyCardsOf(input),
+        checks: checksOf(rows, figs, screen),
+        start: typeof input.start === 'string' ? input.start : null,
+      },
+    };
+  }
+
+  /**
+   * @param {ProjectExportInput} input
+   * @param {string} pid
+   * @param {string} projectName
+   * @returns {Ctx}
+   */
+  function makeCtx(input, pid, projectName) {
+    /** @type {Record<string, unknown>} */
+    const errors = {};
+    const syncErrors = input.syncErrors || {};
+    for (const key of Object.keys(syncErrors)) errors[key] = syncErrors[key];
+    const txns = input.accountTxns || [];
+    const index = Accounts.rowIndex(txns, errors);
+    const counted = Ledger.countedEntries(input.entries || [], errors).filter(entry => entry && entry.projectId === pid);
+    const start = typeof input.start === 'string' ? input.start : '';
+    const listed = DAY.test(start) ? Accounts.projectContractRows(pid, txns, errors, start) : [];
+    /** @type {Map<string, ProjectContractRow>} */
+    const effects = new Map();
+    /** @type {Map<string, number>} */
+    const basisByParty = new Map();
+    for (const row of listed) {
+      effects.set(row.id, row);
+      const partyId = row.partyId || '';
+      basisByParty.set(partyId, (basisByParty.get(partyId) || 0) + row.approved - row.deduct - row.cash);
+    }
+    /** @type {Set<string>} */
+    const reversedEntryIds = new Set();
+    for (const entry of counted) {
+      if (entry.isReversal && typeof entry.reversesEntryId === 'string' && entry.reversesEntryId) reversedEntryIds.add(entry.reversesEntryId);
+    }
+    return {
+      input,
+      pid,
+      projectName,
+      index,
+      counted,
+      effects,
+      basisByParty,
+      balancesAll: Accounts.balances(txns, { projectId: pid, syncErrors: errors }),
+      foremenById: indexById(input.foremen || []),
+      agreementsById: indexById(input.agreements || []),
+      partiesById: indexById(input.parties || []),
+      outbox: new Set((input.outbox || []).filter(id => typeof id === 'string')),
+      errors,
+      start,
+      reversedEntryIds,
+      currentSource: 'entry',
+    };
+  }
+
+  /**
+   * @template {{ id?: string }} T
+   * @param {ReadonlyArray<T>} list
+   * @returns {Map<string, T>}
+   */
+  function indexById(list) {
+    /** @type {Map<string, T>} */
+    const map = new Map();
+    const copy = list.slice().sort((a, b) => cmp(text(a && a.id), text(b && b.id)));
+    for (const item of copy) {
+      const id = text(item && item.id);
+      if (id) map.set(id, item);
+    }
+    return map;
+  }
+
+  /** @param {Ctx} ctx @returns {ProjectExportRow[]} */
+  function entryRows(ctx) {
+    ctx.currentSource = 'entry';
+    return ctx.counted.map(entry => {
+      const when = dateOf(entry);
+      const amount = num(entry.amount);
+      const bucket = entry.direction === 'income' ? /** @type {ExportBucket} */ ('received') : /** @type {ExportBucket} */ ('spent');
+      const custody = custodyOf(entry, ctx);
+      return finish({
+        source: 'entry',
+        id: text(entry.id),
+        date: when.date,
+        dateSource: when.dateSource,
+        projectId: ctx.pid,
+        projectName: ctx.projectName,
+        person: text(entry.partyName),
+        contract: '',
+        contractLink: 'none',
+        typeKey: text(entry.entryType),
+        qty: null,
+        amount,
+        signedAmount: (amount || 0) * Ledger.sign(entry),
+        dueEffect: 0,
+        bucket,
+        description: text(entry.description),
+        isReversal: entry.isReversal === true,
+        reversesId: text(entry.reversesEntryId),
+        reversedById: entryReversedBy(text(entry.id), ctx),
+        statusKeys: statusKeysOf(entry, ctx, when.dateSource),
+        enteredBy: text(entry.createdByName),
+        enteredAt: enteredAtOf(entry),
+        linkedId: entry.isReversal ? '' : text(entry.subcontractId),
+        custodyForemanId: custody.custodyForemanId,
+        custodyForeman: custody.custodyForeman,
+      });
+    });
+  }
+
+  /** @param {Ctx} ctx @returns {ProjectExportRow[]} */
+  function contractTxnRows(ctx) {
+    ctx.currentSource = 'contractTxn';
+    /** @type {ProjectExportRow[]} */
+    const rows = [];
+    for (const doc of Object.values(ctx.index.byId)) {
+      if (!inThisProject(doc, ctx)) continue;
+      const when = dateOf(doc);
+      const link = contractOf(doc, ctx);
+      const money = moneyOf(doc, ctx);
+      rows.push(finish({
+        source: 'contractTxn',
+        id: doc.id,
+        date: when.date,
+        dateSource: when.dateSource,
+        projectId: ctx.pid,
+        projectName: ctx.projectName,
+        person: partyName(text(doc.partyId), ctx),
+        contract: link.contract,
+        contractLink: link.contractLink,
+        typeKey: text(doc.purpose) || text(doc.kind),
+        qty: num(doc.qty),
+        amount: num(doc.amount),
+        signedAmount: money.signedAmount,
+        dueEffect: money.dueEffect,
+        bucket: money.bucket,
+        description: text(doc.description),
+        isReversal: markerKind(doc) === 'rev',
+        reversesId: reversalTarget(doc),
+        reversedById: reversedByOf(doc, ctx.index),
+        statusKeys: statusKeysOf(doc, ctx, when.dateSource),
+        enteredBy: text(doc.createdByName),
+        enteredAt: enteredAtOf(doc),
+        linkedId: linkedIdOf('contractTxn', doc),
+        custodyForemanId: '',
+        custodyForeman: '',
+      }));
+    }
+    return rows;
+  }
+
+  /** @param {Ctx} ctx @returns {ProjectExportRow[]} */
+  function agreementRows(ctx) {
+    ctx.currentSource = 'agreement';
+    /** @type {ProjectExportRow[]} */
+    const rows = [];
+    for (const doc of ctx.input.agreements || []) {
+      if (!doc || doc.projectId !== ctx.pid || hasErr(ctx.errors, doc.id)) continue;
+      const when = dateOf(doc);
+      const terms = agreementTerms(doc);
+      const reversal = text(doc.id).startsWith('rev_') || text(doc.reversesId).length > 0;
+      rows.push(finish({
+        source: 'agreement',
+        id: text(doc.id),
+        date: when.date,
+        dateSource: when.dateSource,
+        projectId: ctx.pid,
+        projectName: ctx.projectName,
+        person: partyName(text(doc.partyId), ctx),
+        contract: agreementName(text(doc.id), ctx),
+        contractLink: 'own',
+        typeKey: 'agreement',
+        qty: terms.qty,
+        amount: terms.amount,
+        signedAmount: 0,
+        dueEffect: 0,
+        bucket: 'none',
+        description: text(doc.description),
+        isReversal: reversal,
+        reversesId: text(doc.reversesId),
+        reversedById: '',
+        statusKeys: statusKeysOf(doc, ctx, when.dateSource),
+        enteredBy: text(doc.createdByName),
+        enteredAt: enteredAtOf(doc),
+        linkedId: '',
+        custodyForemanId: '',
+        custodyForeman: '',
+      }));
+    }
+    return rows;
+  }
+
+  /** @param {Ctx} ctx @returns {ProjectExportRow[]} */
+  function legacyCardRows(ctx) {
+    ctx.currentSource = 'legacyContract';
+    return legacyCardsOf(ctx.input).map(card => {
+      const when = { date: '', dateSource: /** @type {DateSource} */ ('none') };
+      return finish({
+        source: 'legacyContract',
+        id: card.id,
+        date: when.date,
+        dateSource: when.dateSource,
+        projectId: ctx.pid,
+        projectName: ctx.projectName,
+        person: '',
+        contract: text(card.name),
+        contractLink: 'none',
+        typeKey: 'legacyContract',
+        qty: null,
+        amount: num(card.agreed),
+        signedAmount: 0,
+        dueEffect: 0,
+        bucket: 'none',
+        description: text(card.name),
+        isReversal: false,
+        reversesId: '',
+        reversedById: '',
+        statusKeys: statusKeysOf({ id: card.id }, ctx, when.dateSource),
+        enteredBy: '',
+        enteredAt: '',
+        linkedId: '',
+        custodyForemanId: '',
+        custodyForeman: '',
+      });
+    });
+  }
+
+  /**
+   * @param {AnyDoc} doc
+   * @returns {{ date: string, dateSource: DateSource }}
+   */
+  function dateOf(doc) {
+    const own = typeof doc.txnDate === 'string' ? doc.txnDate : typeof doc.entryDate === 'string' ? doc.entryDate : '';
+    if (DAY.test(own)) return { date: own, dateSource: 'own' };
+    const server = finite(doc.createdAtServer);
+    if (server !== null) {
+      const day = Ledger.baghdadStamp(server).slice(0, 10);
+      if (DAY.test(day)) return { date: day, dateSource: 'server' };
+    }
+    const phone = finite(doc.createdAtDevice);
+    if (phone !== null) {
+      const day = Ledger.baghdadStamp(phone).slice(0, 10);
+      if (DAY.test(day)) return { date: day, dateSource: 'phone' };
+    }
+    return { date: '', dateSource: 'none' };
+  }
+
+  /**
+   * @param {FoldDoc} row
+   * @param {Ctx} ctx
+   * @returns {{ contract: string, contractLink: ContractLink }}
+   */
+  function contractOf(row, ctx) {
+    if (cashFamily(row) || markerKind(row) === 'revw') return { contract: '', contractLink: 'none' };
+    if (row.purpose === 'deduct') return nameLink(agreementOfApproval(text(row.targetId), ctx.index), 'chain', ctx);
+    if (row.purpose === 'approveDeduct') {
+      const deduct = ctx.index.byId[text(row.targetId)];
+      return nameLink(deduct ? agreementOfApproval(text(deduct.targetId), ctx.index) : '', 'chain', ctx);
+    }
+    if (row.purpose === 'settle') {
+      const qty = ctx.index.byId[settleMeasurementId(row)];
+      return nameLink(qty && typeof qty.agreementId === 'string' ? qty.agreementId : '', 'chain', ctx);
+    }
+    if (markerKind(row) === 'rej') return nameLink(chainAgreementId(targetDoc(row, ctx.index), ctx.index), 'chain', ctx);
+    if (row.purpose === 'laborQty' || row.purpose === 'approveLabor' || isSup(row) || markerKind(row) === 'rev') {
+      const own = text(row.agreementId);
+      if (own) return nameLink(own, 'own', ctx);
+      if (row.purpose === 'approveLabor') return nameLink(agreementOfApproval(row.id, ctx.index), 'own', ctx);
+    }
+    return { contract: '', contractLink: 'none' };
+  }
+
+  /**
+   * @param {ExportSource} source
+   * @param {AnyDoc} row
+   * @returns {string}
+   */
+  function linkedIdOf(source, row) {
+    if (source === 'entry') return row.isReversal ? '' : text(row.subcontractId);
+    if (source !== 'contractTxn') return '';
+    const kind = markerKind(/** @type {FoldDoc} */ (row));
+    if (kind === 'rev' || kind === 'rej' || isSup(/** @type {FoldDoc} */ (row))) return '';
+    if (row.purpose === 'settle') return text(row.settlesId);
+    if (
+      row.purpose === 'approveLabor' ||
+      row.purpose === 'deduct' ||
+      row.purpose === 'approveDeduct' ||
+      row.purpose === 'returnAdvance' ||
+      row.purpose === 'refundLabor' ||
+      kind === 'revw'
+    ) {
+      return text(row.targetId);
+    }
+    return '';
+  }
+
+  /**
+   * @param {LedgerEntry} entry
+   * @param {Ctx} ctx
+   * @returns {{ custodyForemanId: string, custodyForeman: string }}
+   */
+  function custodyOf(entry, ctx) {
+    const id = text(entry.foremanId);
+    if (!id) return { custodyForemanId: '', custodyForeman: '' };
+    const foreman = ctx.foremenById.get(id);
+    const name = foreman && typeof foreman.name === 'string' && foreman.name ? foreman.name : id;
+    return { custodyForemanId: id, custodyForeman: name };
+  }
+
+  /**
+   * @param {AnyDoc} row
+   * @param {Ctx} ctx
+   * @param {DateSource} dateSource
+   * @returns {StatusKey[]}
+   */
+  function statusKeysOf(row, ctx, dateSource) {
+    /** @type {StatusKey[]} */
+    const keys = [];
+    const source = ctx.currentSource;
+    if (source === 'entry') {
+      if (row.isReversal) keys.push('entryReversal');
+      else if (ctx.reversedEntryIds.has(text(row.id))) keys.push('entryReversed');
+    } else if (source === 'agreement') {
+      if (text(row.id).startsWith('rev_') || text(row.reversesId)) keys.push('revMarker');
+    } else if (source === 'contractTxn') {
+      addContractKeys(/** @type {FoldDoc} */ (row), ctx, keys);
+    }
+    keys.push(ctx.outbox.has(text(row.id)) ? 'unsent' : 'sent');
+    if (source === 'contractTxn' && preStart(/** @type {FoldDoc} */ (row), ctx)) keys.push('preStart');
+    if (dateSource === 'server') keys.push('dateServer');
+    else if (dateSource === 'phone') keys.push('datePhone');
+    return keys;
+  }
+
+  /**
+   * @param {FoldDoc} row
+   * @param {Ctx} ctx
+   * @param {StatusKey[]} keys
+   */
+  function addContractKeys(row, ctx, keys) {
+    const index = ctx.index;
+    if (!row || typeof row.id !== 'string' || hasErr(index.syncErrors, row.id)) return;
+    if (!Accounts.rowLive(row, index)) {
+      if (liveMarker(row, index, 'rej')) keys.push('rejected');
+      else if (liveMarker(row, index, 'rev')) keys.push('reversed');
+      else if (replacedBySup(row, index)) keys.push('supReplaced');
+    } else if (Accounts.rowCounts(row, index)) {
+      keys.push('approved');
+    } else if (liveMarker(row, index, 'rej')) {
+      keys.push('rejected');
+    } else if (liveMarker(row, index, 'rev')) {
+      keys.push('reversed');
+    } else if (markerKind(row) === 'rev') keys.push('revMarker');
+    else if (markerKind(row) === 'rej') keys.push('rejMarker');
+    else if (markerKind(row) === 'revw') keys.push('revwMarker');
+    if (isSup(row)) keys.push('supNew');
+    const bal = ctx.balancesAll;
+    if (bal.pendingIds.indexOf(row.id) !== -1) keys.push('pending');
+    if (bal.unreviewedCashIds.indexOf(row.id) !== -1) keys.push('unreviewed');
+    if (bal.overLimitIds.indexOf(row.id) !== -1 && row.purpose === 'payLabor') keys.push('overRefund');
+    if (bal.overLimitIds.indexOf(row.id) !== -1 && row.purpose === 'approveLabor') keys.push('overDeduct');
+  }
+
+  /**
+   * @param {Ctx} ctx
+   * @returns {{ received: number, spent: number, due: number, totalCost: number, profit: number }}
+   */
+  function figures(ctx) {
+    const legacy = Ledger.totals(ctx.counted).spent;
+    const start = DAY.test(ctx.start) ? ctx.start : null;
+    const receivedRaw = Ledger.projectSummary(ctx.input.user, ctx.counted).received;
+    const received = typeof receivedRaw === 'number' ? receivedRaw : 0;
+    const spent = Accounts.projectCost(ctx.pid, legacy, ctx.input.accountTxns || [], ctx.errors, start);
+    const due = Accounts.projectDue(ctx.pid, ctx.input.accountTxns || [], ctx.errors, start);
+    return { received, spent, due, totalCost: spent + due, profit: received - (spent + due) };
+  }
+
+  /** @param {Ctx} ctx @returns {{ refusedEntries: number, refusedContractDocs: number }} */
+  function refusedCounts(ctx) {
+    let refusedEntries = 0;
+    for (const entry of ctx.input.entries || []) {
+      if (entry && entry.projectId === ctx.pid && hasErr(ctx.errors, entry.id)) refusedEntries += 1;
+    }
+    let refusedContractDocs = 0;
+    for (const doc of Object.values(ctx.index.byId)) {
+      if (!hasErr(ctx.errors, doc.id)) continue;
+      if (doc.projectId === ctx.pid) refusedContractDocs += 1;
+      else if (markerKind(doc) === 'rej') {
+        const target = targetDoc(doc, ctx.index);
+        if (target && target.projectId === ctx.pid) refusedContractDocs += 1;
+      }
+    }
+    return { refusedEntries, refusedContractDocs };
+  }
+
+  /**
+   * @param {Ctx} ctx
+   * @returns {{ people: ProjectExportPerson[], peopleNetSum: number, peopleBasisSum: number, balanceDiff: number }}
+   */
+  function peopleOf(ctx) {
+    /** @type {Set<string>} */
+    const ids = new Set();
+    for (const row of ctx.input.accountTxns || []) {
+      if (row && row.projectId === ctx.pid && typeof row.partyId === 'string' && row.partyId) ids.add(row.partyId);
+    }
+    for (const doc of ctx.input.agreements || []) {
+      if (doc && doc.projectId === ctx.pid && typeof doc.partyId === 'string' && doc.partyId) ids.add(doc.partyId);
+    }
+    /** @type {ProjectExportPerson[]} */
+    const people = [];
+    for (const partyId of ids) {
+      const bal = Accounts.balances(ctx.input.accountTxns || [], { partyId, projectId: ctx.pid, syncErrors: ctx.errors });
+      people.push(personLine(partyId, partyName(partyId, ctx), bal, ctx.basisByParty.get(partyId) || 0));
+    }
+    if (ctx.basisByParty.has('')) people.push(personLine('', '', emptyBalance(), ctx.basisByParty.get('') || 0));
+    people.sort((a, b) => cmp(a.partyId, b.partyId));
+    let peopleNetSum = 0;
+    let peopleBasisSum = 0;
+    for (const person of people) {
+      peopleNetSum += person.net;
+      peopleBasisSum += person.projectBasis;
+    }
+    return { people, peopleNetSum, peopleBasisSum, balanceDiff: peopleNetSum - peopleBasisSum };
+  }
+
+  /** @param {Ctx} ctx @returns {ProjectExportForeman[]} */
+  function foremenOf(ctx) {
+    /** @type {Set<string>} */
+    const assigned = new Set();
+    for (const foreman of ctx.input.foremen || []) {
+      if (foreman && foreman.id && foreman.projectId === ctx.pid) assigned.add(foreman.id);
+    }
+    /** @type {Map<string, number>} */
+    const spentHere = new Map();
+    for (const entry of ctx.counted) {
+      if (entry.direction !== 'expense' || typeof entry.foremanId !== 'string' || !entry.foremanId) continue;
+      const amount = typeof entry.amount === 'number' && Number.isFinite(entry.amount) ? entry.amount : 0;
+      const signed = amount * (entry.isReversal ? -1 : 1);
+      spentHere.set(entry.foremanId, (spentHere.get(entry.foremanId) || 0) + signed);
+    }
+    /** @type {Set<string>} */
+    const ids = new Set(assigned);
+    for (const id of spentHere.keys()) ids.add(id);
+    /** @type {ProjectExportForeman[]} */
+    const foremen = [];
+    for (const foremanId of ids) {
+      const known = ctx.foremenById.get(foremanId);
+      const balance = Ledger.foremanBalance(foremanId, ctx.input.foremanMoves || [], ctx.input.entries || [], ctx.errors);
+      foremen.push({
+        foremanId,
+        name: known && typeof known.name === 'string' && known.name ? known.name : foremanId,
+        otherProject: !assigned.has(foremanId),
+        remaining: balance.remaining,
+        owedToForeman: balance.owedToForeman,
+        spentHere: spentHere.get(foremanId) || 0,
+      });
+    }
+    foremen.sort((a, b) => cmp(a.foremanId, b.foremanId));
+    return foremen;
+  }
+
+  /**
+   * @param {ProjectExportRow[]} rows
+   * @param {{ received: number, spent: number, due: number }} figs
+   * @param {ProjectExportInput['screen']} screen
+   * @returns {ProjectExportSummary['checks']}
+   */
+  function checksOf(rows, figs, screen) {
+    let receivedRows = 0;
+    let spentRows = 0;
+    let dueRows = 0;
+    for (const row of rows) {
+      if (row.bucket === 'received') receivedRows += row.signedAmount;
+      if (row.bucket === 'spent') spentRows += row.signedAmount;
+      dueRows += row.dueEffect;
+    }
+    const rowsOk = receivedRows === figs.received && spentRows === figs.spent && dueRows === figs.due;
+    const screenOk = !screen || (screen.received === figs.received && screen.spent === figs.spent && screen.due === figs.due);
+    return { receivedRows, spentRows, dueRows, ok: rowsOk && screenOk };
+  }
+
+  /**
+   * @param {ProjectExportRow} a
+   * @param {ProjectExportRow} b
+   * @returns {number}
+   */
+  function compareRows(a, b) {
+    const source = SOURCE_ORDER[a.source] - SOURCE_ORDER[b.source];
+    if (source) return source;
+    const date = cmp(a.date, b.date);
+    if (date) return date;
+    return cmp(a.id, b.id);
+  }
+
+  /**
+   * @param {FoldDoc} row
+   * @param {Ctx} ctx
+   * @returns {boolean}
+   */
+  function inThisProject(row, ctx) {
+    if (hasErr(ctx.errors, row.id)) return false;
+    if (row.projectId === ctx.pid) return true;
+    if (markerKind(row) !== 'rej') return false;
+    const target = targetDoc(row, ctx.index);
+    return !!(target && target.projectId === ctx.pid);
+  }
+
+  /**
+   * @param {FoldDoc} row
+   * @param {Ctx} ctx
+   * @returns {{ signedAmount: number, dueEffect: number, bucket: ExportBucket }}
+   */
+  function moneyOf(row, ctx) {
+    const effect = ctx.effects.get(row.id);
+    if (!effect) return { signedAmount: 0, dueEffect: 0, bucket: 'none' };
+    const dueEffect = effect.approved - effect.deduct - effect.cash;
+    if (cashPurpose(row.purpose)) return { signedAmount: effect.cash, dueEffect, bucket: 'spent' };
+    return { signedAmount: 0, dueEffect, bucket: 'none' };
+  }
+
+  /**
+   * @param {ProjectExportRow} row
+   * @returns {ProjectExportRow}
+   */
+  function finish(row) {
+    if (row.bucket === 'none') row.signedAmount = 0;
+    return row;
+  }
+
+  /**
+   * @param {string} id
+   * @param {Ctx} ctx
+   * @returns {string}
+   */
+  function entryReversedBy(id, ctx) {
+    /** @type {string[]} */
+    const hits = [];
+    for (const entry of ctx.counted) {
+      if (entry.isReversal && entry.reversesEntryId === id && typeof entry.id === 'string') hits.push(entry.id);
+    }
+    hits.sort();
+    return hits[0] || '';
+  }
+
+  /**
+   * @param {FoldDoc} row
+   * @param {RowIndex} index
+   * @returns {string}
+   */
+  function reversedByOf(row, index) {
+    /** @type {string[]} */
+    const live = [];
+    /** @type {string[]} */
+    const any = [];
+    for (const id of (index.byReversesId[row.id] || []).slice().sort()) {
+      const doc = index.byId[id];
+      if (!doc || markerKind(doc) !== 'rev') continue;
+      any.push(id);
+      if (Accounts.rowLive(doc, index)) live.push(id);
+    }
+    return live[0] || any[0] || '';
+  }
+
+  /** @param {FoldDoc} row @returns {string} */
+  function reversalTarget(row) {
+    if (markerKind(row) === 'rev') return text(row.reversesId) || sliceMarker(row.id);
+    if (markerKind(row) === 'rej') return text(row.targetId) || sliceMarker(row.id);
+    return '';
+  }
+
+  /**
+   * @param {FoldDoc | undefined} row
+   * @param {RowIndex} index
+   * @returns {string}
+   */
+  function chainAgreementId(row, index) {
+    if (!row) return '';
+    if (row.purpose === 'deduct') return agreementOfApproval(text(row.targetId), index);
+    if (row.purpose === 'approveLabor') return agreementOfApproval(row.id, index);
+    return text(row.agreementId);
+  }
+
+  /**
+   * @param {string} approvalId
+   * @param {RowIndex} index
+   * @returns {string}
+   */
+  function agreementOfApproval(approvalId, index) {
+    if (!approvalId) return '';
+    const approval = index.byId[approvalId];
+    if (approval && typeof approval.agreementId === 'string' && approval.agreementId) return approval.agreementId;
+    const bodyId = approval && typeof approval.targetId === 'string' ? approval.targetId : '';
+    const body = bodyId ? index.byId[bodyId] : undefined;
+    return body && typeof body.agreementId === 'string' ? body.agreementId : '';
+  }
+
+  /**
+   * @param {string} agreementId
+   * @param {ContractLink} link
+   * @param {Ctx} ctx
+   * @returns {{ contract: string, contractLink: ContractLink }}
+   */
+  function nameLink(agreementId, link, ctx) {
+    const contract = agreementId ? agreementName(agreementId, ctx) : '';
+    if (!contract) return { contract: '', contractLink: 'none' };
+    return { contract, contractLink: link };
+  }
+
+  /**
+   * @param {string} id
+   * @param {Ctx} ctx
+   * @returns {string}
+   */
+  function agreementName(id, ctx) {
+    const doc = ctx.agreementsById.get(id);
+    if (!doc) return '';
+    const description = text(doc.description).trim();
+    if (description) return description;
+    const party = partyName(text(doc.partyId), ctx);
+    const word = methodWord(text(doc.method));
+    if (party && word) return party + ' · ' + word;
+    return party || word;
+  }
+
+  /** @param {string} method @returns {string} */
+  function methodWord(method) {
+    if (!method || !AccountsView || typeof AccountsView.agreementCardBody !== 'function') return '';
+    const html = AccountsView.agreementCardBody({ method }, { parties: [], projects: [], mark: '' });
+    const parts = html.split('<span>');
+    if (parts.length < 5) return '';
+    return parts[4].split('</span>')[0];
+  }
+
+  /**
+   * @param {AgreementDoc} doc
+   * @returns {{ amount: number | null, qty: number | null }}
+   */
+  function agreementTerms(doc) {
+    if (doc.method === 'lump') return { amount: num(doc.lumpAmount), qty: null };
+    if (doc.method === 'unit') return { amount: num(doc.unitRate), qty: num(doc.unitQty) };
+    if (doc.method === 'daily') return { amount: num(doc.dayRate), qty: null };
+    if (doc.method === 'milestone') return { amount: num(doc.milestoneAmount), qty: null };
+    return { amount: null, qty: null };
+  }
+
+  /** @param {FoldDoc} row @returns {string} */
+  function settleMeasurementId(row) {
+    if (typeof row.targetId === 'string' && row.targetId.length > 0) return row.targetId;
+    if (typeof row.id !== 'string' || !row.id.startsWith('stl_')) return '';
+    const rest = row.id.slice(4);
+    const cut = rest.lastIndexOf('_');
+    if (cut <= 0) return '';
+    const generation = rest.slice(cut + 1);
+    if (!/^[1-9]$/.test(generation)) return '';
+    return rest.slice(0, cut);
+  }
+
+  /**
+   * @param {FoldDoc} row
+   * @param {RowIndex} index
+   * @param {'rev' | 'rej'} kind
+   * @returns {boolean}
+   */
+  function liveMarker(row, index, kind) {
+    const bag = kind === 'rev' ? index.byReversesId : index.byTargetId;
+    for (const id of bag[row.id] || []) {
+      const doc = index.byId[id];
+      if (!doc || markerKind(doc) !== kind || !Accounts.rowLive(doc, index)) continue;
+      if (kind === 'rev' && (doc.id === 'rev_' + row.id || doc.reversesId === row.id)) return true;
+      if (kind === 'rej' && (doc.id === 'rej_' + row.id || doc.targetId === row.id)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * @param {FoldDoc} row
+   * @param {RowIndex} index
+   * @returns {boolean}
+   */
+  function replacedBySup(row, index) {
+    for (const id of index.bySupersedesId[row.id] || []) {
+      const doc = index.byId[id];
+      if (!doc || !isSup(doc) || !Accounts.rowLive(doc, index)) continue;
+      if (doc.id === 'sup_' + row.id || doc.supersedesId === row.id) return true;
+    }
+    return false;
+  }
+
+  /**
+   * @param {FoldDoc | undefined} row
+   * @param {RowIndex} index
+   * @returns {FoldDoc | undefined}
+   */
+  function targetDoc(row, index) {
+    if (!row) return undefined;
+    const id = text(row.targetId) || sliceMarker(row.id);
+    return id ? index.byId[id] : undefined;
+  }
+
+  /** @param {FoldDoc} row @param {Ctx} ctx @returns {boolean} */
+  function preStart(row, ctx) {
+    if (markerKind(row) || isSup(row)) return false;
+    if (row.purpose !== 'approveLabor' && row.purpose !== 'deduct') return false;
+    return !onOrAfterStart(row, ctx.start);
+  }
+
+  /** @param {FoldDoc} row @param {string} start @returns {boolean} */
+  function onOrAfterStart(row, start) {
+    return typeof row.txnDate === 'string' && DAY.test(row.txnDate) && row.txnDate >= start;
+  }
+
+  /** @param {FoldDoc | null | undefined} row @returns {'rev' | 'rej' | 'revw' | ''} */
+  function markerKind(row) {
+    if (!row) return '';
+    if (row.kind === 'rev' || row.kind === 'rej' || row.kind === 'revw') return row.kind;
+    if (typeof row.id !== 'string') return '';
+    if (row.id.startsWith('rev_')) return 'rev';
+    if (row.id.startsWith('rej_')) return 'rej';
+    if (row.id.startsWith('revw_')) return 'revw';
+    return '';
+  }
+
+  /** @param {FoldDoc | null | undefined} row @returns {boolean} */
+  function isSup(row) {
+    return !!row && (row.kind === 'sup' || (typeof row.id === 'string' && row.id.startsWith('sup_')));
+  }
+
+  /** @param {FoldDoc} row @returns {boolean} */
+  function cashFamily(row) {
+    return cashPurpose(row.purpose) || markerKind(row) === 'revw';
+  }
+
+  /** @param {string | undefined} purpose @returns {boolean} */
+  function cashPurpose(purpose) {
+    return purpose === 'payLabor' || purpose === 'advanceLabor' || purpose === 'returnAdvance' || purpose === 'refundLabor';
+  }
+
+  /**
+   * @param {string} partyId
+   * @param {string} name
+   * @param {Balance} bal
+   * @param {number} projectBasis
+   * @returns {ProjectExportPerson}
+   */
+  function personLine(partyId, name, bal, projectBasis) {
+    return {
+      partyId,
+      name,
+      net: bal.net,
+      projectBasis,
+      approvedLabor: bal.approvedLabor,
+      payments: bal.payments,
+      advancesPaid: bal.advancesPaid,
+      cashReturned: bal.cashReturned,
+      refunds: bal.refunds,
+      deductions: bal.deductions,
+      openAdvances: bal.openAdvances,
+    };
+  }
+
+  /** @returns {Balance} */
+  function emptyBalance() {
+    return {
+      net: 0,
+      payableGross: 0,
+      payable: 0,
+      recoverable: 0,
+      openAdvances: 0,
+      netAdvances: 0,
+      approvedLabor: 0,
+      payments: 0,
+      refunds: 0,
+      advancesPaid: 0,
+      cashReturned: 0,
+      deductions: 0,
+      settlements: 0,
+      overLimitIds: [],
+      unreviewedCashIds: [],
+      pendingIds: [],
+    };
+  }
+
+  /** @param {ProjectExportInput} input */
+  function legacyCardsOf(input) {
+    return (input.legacyCards || [])
+      .slice()
+      .sort((a, b) => cmp(text(a && a.id), text(b && b.id)))
+      .map(card => ({
+        id: text(card && card.id),
+        name: text(card && card.name),
+        agreed: num(card && card.agreed),
+        paid: num(card && card.paid),
+        remaining: num(card && card.remaining),
+      }));
+  }
+
+  /** @param {unknown} value @returns {number | null} */
+  function finite(value) {
+    const n = typeof value === 'number' ? value : NaN;
+    return Number.isFinite(n) ? n : null;
+  }
+
+  /** @param {unknown} value @returns {number | null} */
+  function num(value) {
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  }
+
+  /** @param {AnyDoc} doc @returns {string} */
+  function enteredAtOf(doc) {
+    if (typeof doc.createdAtDevice === 'number' && Number.isFinite(doc.createdAtDevice)) return Ledger.baghdadStamp(doc.createdAtDevice);
+    if (typeof doc.createdAtServer === 'number' && Number.isFinite(doc.createdAtServer)) return Ledger.baghdadStamp(doc.createdAtServer);
+    return '';
+  }
+
+  /** @param {string} partyId @param {Ctx} ctx @returns {string} */
+  function partyName(partyId, ctx) {
+    if (!partyId) return '';
+    const party = ctx.partiesById.get(partyId);
+    return party && typeof party.name === 'string' ? party.name : '';
+  }
+
+  /** @param {string} id @returns {string} */
+  function sliceMarker(id) {
+    const at = id.indexOf('_');
+    return at >= 0 ? id.slice(at + 1) : '';
+  }
+
+  /**
+   * @param {Record<string, unknown> | Readonly<Record<string, unknown>>} bag
+   * @param {string | undefined} id
+   * @returns {boolean}
+   */
+  function hasErr(bag, id) {
+    return typeof id === 'string' && id.length > 0 && Object.prototype.hasOwnProperty.call(bag, id);
+  }
+
+  /** @param {unknown} value @returns {string} */
+  function text(value) {
+    return typeof value === 'string' ? value : '';
+  }
+
+  /** @param {string} a @param {string} b @returns {number} */
+  function cmp(a, b) {
+    if (a < b) return -1;
+    if (a > b) return 1;
+    return 0;
+  }
+
+  return { buildProjectExport };
+});

@@ -1052,6 +1052,52 @@
    * Cash (payLabor, advanceLabor, returnAdvance, refundLabor) counts at any txnDate.
    * approveLabor and deduct count only when txnDate is YYYY-MM-DD and on or after start.
    * The row filters (project, rowCounts, IQD, and the date rule) are written here.
+   * cash is +amount for payLabor and advanceLabor, and −amount for returnAdvance and refundLabor.
+   * Does not read entryDate. Does not write. Does not read slotLosers, linkRefusals, or laborReviews.
+   * @param {string} projectId
+   * @param {readonly FoldDoc[] | null | undefined} txns
+   * @param {Readonly<Record<string, unknown>> | null | undefined} syncErrors
+   * @param {string} start
+   * @returns {Array<{ id: string, partyId: string, purpose: string, cash: number, approved: number, deduct: number }>}
+   */
+  function projectContractRows(projectId, txns, syncErrors, start) {
+    const index = rowIndex(txns, syncErrors);
+    /** @type {Array<{ id: string, partyId: string, purpose: string, cash: number, approved: number, deduct: number }>} */
+    const out = [];
+    for (const row of Object.values(index.byId)) {
+      if (row.projectId !== projectId || !rowCounts(row, index) || !iqdRow(row)) continue;
+      const amount = countedAmount(row.amount);
+      const cashPurpose =
+        row.purpose === 'payLabor' ||
+        row.purpose === 'advanceLabor' ||
+        row.purpose === 'returnAdvance' ||
+        row.purpose === 'refundLabor';
+      const datedPurpose = row.purpose === 'approveLabor' || row.purpose === 'deduct';
+      let cash = 0;
+      let approved = 0;
+      let deduct = 0;
+      if (cashPurpose) {
+        cash = row.purpose === 'payLabor' || row.purpose === 'advanceLabor' ? amount : -amount;
+      } else if (datedPurpose && onOrAfterStart(row, start)) {
+        if (row.purpose === 'approveLabor') approved = amount;
+        else deduct = amount;
+      } else {
+        continue;
+      }
+      out.push({
+        id: row.id,
+        partyId: typeof row.partyId === 'string' ? row.partyId : '',
+        purpose: row.purpose || '',
+        cash,
+        approved,
+        deduct,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Sum of projectContractRows. Same six totals as before.
    * Does not read entryDate. Does not write. Does not read slotLosers, linkRefusals, or laborReviews.
    * @param {string} projectId
    * @param {readonly FoldDoc[] | null | undefined} txns
@@ -1060,32 +1106,14 @@
    * @returns {{ approved: number, paid: number, advances: number, returned: number, refunded: number, deducts: number }}
    */
   function projectContract(projectId, txns, syncErrors, start) {
-    const index = rowIndex(txns, syncErrors);
     const out = { approved: 0, paid: 0, advances: 0, returned: 0, refunded: 0, deducts: 0 };
-    for (const row of Object.values(index.byId)) {
-      const amount = countedAmount(row.amount);
-      const cashPurpose =
-        row.purpose === 'payLabor' ||
-        row.purpose === 'advanceLabor' ||
-        row.purpose === 'returnAdvance' ||
-        row.purpose === 'refundLabor';
-      if (cashPurpose && row.projectId === projectId && rowCounts(row, index) && iqdRow(row)) {
-        if (row.purpose === 'payLabor') out.paid += amount;
-        else if (row.purpose === 'advanceLabor') out.advances += amount;
-        else if (row.purpose === 'returnAdvance') out.returned += amount;
-        else out.refunded += amount;
-      }
-      const datedPurpose = row.purpose === 'approveLabor' || row.purpose === 'deduct';
-      if (
-        datedPurpose &&
-        row.projectId === projectId &&
-        rowCounts(row, index) &&
-        iqdRow(row) &&
-        onOrAfterStart(row, start)
-      ) {
-        if (row.purpose === 'approveLabor') out.approved += amount;
-        else out.deducts += amount;
-      }
+    for (const row of projectContractRows(projectId, txns, syncErrors, start)) {
+      if (row.purpose === 'payLabor') out.paid += row.cash;
+      else if (row.purpose === 'advanceLabor') out.advances += row.cash;
+      else if (row.purpose === 'returnAdvance') out.returned += -row.cash;
+      else if (row.purpose === 'refundLabor') out.refunded += -row.cash;
+      else if (row.purpose === 'approveLabor') out.approved += row.approved;
+      else out.deducts += row.deduct;
     }
     return out;
   }
@@ -1138,6 +1166,7 @@
     cashPointerErrors,
     projectCost,
     projectDue,
+    projectContractRows,
     rowIndex,
     rowLive,
     rowCounts,
