@@ -729,8 +729,8 @@ test('site meta pull chunks assigned projects by 10 and keeps entryCreatedBy == 
     assert.deepEqual(specs[0].where[0], ['entryCreatedBy', '==', 'site']);
     assert.equal(specs[0].where[1][0], 'projectId');
     assert.equal(specs[0].where[1][1], 'in');
-    assert.equal(specs[0].where[1][2].length, 10);
-    assert.equal(specs[1].where[1][2].length, 1);
+    assert.equal(/** @type {string[]} */ (specs[0].where[1][2]).length, 10);
+    assert.equal(/** @type {string[]} */ (specs[1].where[1][2]).length, 1);
   } finally {
     Photo.setForTest(false);
   }

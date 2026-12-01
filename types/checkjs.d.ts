@@ -373,7 +373,11 @@ interface ReceiptStoreDeps {
   syncErrors?: () => Readonly<Record<string, unknown>>;
   sessionOpen?: () => boolean;
   showNotice?: (kind: 'sync' | 'send' | 'budget') => void;
-  read?: (spec: ReadSpec) => Promise<readonly (Partial<ReceiptMeta> & { createdAtServer?: unknown })[]>;
+  read?: (
+    spec: ReadSpec,
+  ) =>
+    | Promise<readonly (Partial<ReceiptMeta> & { createdAtServer?: unknown })[]>
+    | readonly (Partial<ReceiptMeta> & { createdAtServer?: unknown })[];
 }
 
 interface CompressDeps {

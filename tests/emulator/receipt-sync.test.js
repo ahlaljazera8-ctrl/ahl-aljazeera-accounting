@@ -347,7 +347,7 @@ testSeq('kick does zero receipt reads or writes while the gate is off', () => se
 
 /**
  * @param {string} uid
- * @param {import('../../types/checkjs').ReadSpec} spec
+ * @param {ReadSpec} spec
  */
 async function queryMeta(uid, spec) {
   const clauses = (spec.where || []).map(([field, op, value]) => firestore.where(
@@ -456,9 +456,10 @@ testSeq('an owner attaches later on a site user\'s entry once', () => seeded(asy
   });
   const bytes = new Uint8Array([9, 8, 7, 6]);
   const sha256 = await Photo.sha256Hex(bytes);
+  /** @type {ReceiptLocal} */
   const snap = {
     entryId: 'later-e', projectId: 'p1', entryCreatedBy: SITE, createdBy: OWNER,
-    createdAtDevice: Date.now(), deviceId: 'dev-owner', width: 8, height: 8, sha256, bytes,
+    createdAtDevice: Date.now(), deviceId: 'dev-owner', width: 8, height: 8, sha256, bytes, mime: 'image/jpeg', status: 'queued',
   };
   await assertSucceeds(Store.commitReceiptBatch(firestore, db(OWNER), Photo.buildBatch(snap, OWNER)));
   const meta = await assertSucceeds(getDoc(doc(db(OWNER), 'receiptMeta', 'later-e')));
