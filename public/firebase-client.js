@@ -616,6 +616,23 @@ async function createFirebaseClient(mods, generation) {
       const left = await listIds('ledgerEntries');
       if (left.length) throw new Error('تبقّت قيود');
     },
+    /** @param {ReceiptBatch} batch */
+    commitReceipt(batch) {
+      return window.ReceiptStore ? ReceiptStore.commitReceiptBatch(fsMod, fdb, batch) : Promise.resolve();
+    },
+    /** @param {string} entryId */
+    async readReceiptMeta(entryId) {
+      const snap = await fsMod.getDocFromServer(fsMod.doc(fdb, 'receiptMeta', entryId));
+      return snap.exists() ? snap.data() : null;
+    },
+    async readReceiptUsage() {
+      const snap = await fsMod.getDocFromServer(fsMod.doc(fdb, 'receiptUsage', 'total'));
+      return snap.exists() ? snap.data() : null;
+    },
+    receiptUid() {
+      const user = auth.currentUser;
+      return user && user.uid ? user.uid : '';
+    },
   };
 }
 /** @type {Promise<unknown> | null} */
@@ -809,6 +826,9 @@ async function forgetGoneProjects(user, missingIds, readSpec) {
     const before = cacheSnapshot();
     const next = window.Sync.dropProjectLocal(before, id, { dropPending: false });
     await writeCache(next, before);
+    if (window.ReceiptPhoto && typeof ReceiptPhoto.on === 'function' && ReceiptPhoto.on() && window.ReceiptStore && typeof ReceiptStore.dropProject === 'function') {
+      await ReceiptStore.dropProject(id, { uid: user && user.uid ? user.uid : '' }).catch(() => {});
+    }
   }
 }
 /** @param {any} err */
@@ -1006,6 +1026,8 @@ async function flushProjectStatus(fb) {
  * @param {Promise<unknown>} run
  */
 async function performFlush(token, run) {
+  /** @type {any} */
+  let fb = null;
   /** @type {string[] | null | undefined} */
   let keptIds;
   let statusAtStart = null;
@@ -1020,7 +1042,7 @@ async function performFlush(token, run) {
   const sentAmounts = new Map();
   try {
     if (token !== sessionEpoch || navigator.onLine === false) return;
-    const fb = await ensureFirebase();
+    fb = await ensureFirebase();
     if (token !== sessionEpoch) return;
     const user = get(K.sessionUser);
     if (!user) return;
@@ -1179,6 +1201,21 @@ async function performFlush(token, run) {
   } finally {
     if (flushing === run) flushing = null;
     if (token === sessionEpoch) paintShell();
+    const photoApi = window.ReceiptPhoto;
+    const photoStore = window.ReceiptStore;
+    if (photoApi && typeof photoApi.on === 'function' && photoApi.on() && photoStore && typeof photoStore.kick === 'function') {
+      const epoch = token;
+      Promise.resolve(photoStore.kick({
+        uid: fb && typeof fb.receiptUid === 'function' ? fb.receiptUid() : '',
+        commit: fb && fb.commitReceipt ? /** @param {ReceiptBatch} batch */ batch => fb.commitReceipt(batch) : undefined,
+        readMeta: fb && fb.readReceiptMeta ? /** @param {string} id */ id => fb.readReceiptMeta(id) : undefined,
+        readUsage: fb && fb.readReceiptUsage ? () => fb.readReceiptUsage() : undefined,
+        outbox: () => get(K.outbox, []),
+        syncErrors: () => get(K.syncErrors, {}) || {},
+        sessionOpen: () => epoch === sessionEpoch && !!get(K.sessionUser),
+        showNotice: kind => { if (typeof window.showReceiptNotice === 'function') window.showReceiptNotice(kind); },
+      })).catch(() => {});
+    }
   }
   // An id queued again during this flush (a contract saved after its project
   // write, or an entry saved during the pull) is not in kept. One extra round.

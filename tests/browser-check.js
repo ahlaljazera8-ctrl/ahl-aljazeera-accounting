@@ -2926,6 +2926,570 @@ let chrome;
       && dateHold.customHold === true
       && dateHold.customArabic === true),
   );
+  const photoSrc = fs.readFileSync(path.join(__dirname, '../public/receipt-photo.js'), 'utf8');
+  check('receipt gate: public/receipt-photo.js ships RECEIPTS_ON = false', /const RECEIPTS_ON = false;/.test(photoSrc) && photoSrc.indexOf('RECEIPTS_ON = true') < 0);
+  const GATE_OFF_ENTRY = Buffer.from('PGRpdiBjbGFzcz0iY2FyZCI+PGRpdiBjbGFzcz0ic3RlcCI+MSDYp9mE2YbZiNi5PC9kaXY+PGRpdiBjbGFzcz0icGlsbHMiPjxidXR0b24gY2xhc3M9InBpbGwgIiBkYXRhLXR5cGU9ImV4cGVuc2UiPtmF2LXYsdmI2YE8L2J1dHRvbj48YnV0dG9uIGNsYXNzPSJwaWxsIG9uIiBkYXRhLXR5cGU9Im1hdGVyaWFscyI+2YXZiNin2K88L2J1dHRvbj48YnV0dG9uIGNsYXNzPSJwaWxsICIgZGF0YS10eXBlPSJsYWJvdXIiPti52YXYp9mE2Kkv2LPZhNmB2Kk8L2J1dHRvbj48YnV0dG9uIGNsYXNzPSJwaWxsICIgZGF0YS10eXBlPSJzdWJjb250cmFjdG9yIj7ZhdmC2KfZiNmEPC9idXR0b24+PGJ1dHRvbiBjbGFzcz0icGlsbCAiIGRhdGEtdHlwZT0iY2xpZW50UGF5bWVudCI+2K/Zgdi52Kkg2LnZhdmK2YQ8L2J1dHRvbj48L2Rpdj48L2Rpdj4KICAgICAgPGRpdiBjbGFzcz0iY2FyZCI+PGRpdiBjbGFzcz0ic3RlcCI+MiDYp9mE2YXYqNmE2Lo8L2Rpdj48ZGl2IGNsYXNzPSJhbW91bnQiPjxpbnB1dCBpZD0iYW10IiBpbnB1dG1vZGU9Im51bWVyaWMiIHZhbHVlPSIiIHBsYWNlaG9sZGVyPSIwIj4gPHNwYW4+2K8u2Lk8L3NwYW4+PC9kaXY+CiAgICAgICAgPGRpdiBjbGFzcz0icGlsbHMiIHN0eWxlPSJqdXN0aWZ5LWNvbnRlbnQ6Y2VudGVyIj48YnV0dG9uIGNsYXNzPSJwaWxsIiBkYXRhLWFkZD0iMTAwMCI+KyDYo9mE2YE8L2J1dHRvbj48YnV0dG9uIGNsYXNzPSJwaWxsIiBkYXRhLWFkZD0iMTAwMDAwMCI+KyDZhdmE2YrZiNmGPC9idXR0b24+PGJ1dHRvbiBjbGFzcz0icGlsbCBiYWQiIGRhdGEtYWRkPSIwIj7Zhdiz2K08L2J1dHRvbj48L2Rpdj48L2Rpdj4KICAgICAgPGRpdiBjbGFzcz0iY2FyZCI+PGRpdiBjbGFzcz0ic3RlcCI+MyDYp9mE2YXYtNix2YjYuTwvZGl2PjxkaXYgY2xhc3M9InBpbGxzIj48YnV0dG9uIGNsYXNzPSJwaWxsIG9uIiBkYXRhLXByb2o9InAtc2Nob29sIj7Zhdi02LHZiNi5INin2YTZhdiv2LHYs9ipPC9idXR0b24+PGJ1dHRvbiBjbGFzcz0icGlsbCIgZGF0YS1wcm9qPSJwLXJvYWQiPtmF2LTYsdmI2Lkg2KfZhNi32LHZitmCPC9idXR0b24+PGJ1dHRvbiBjbGFzcz0icGlsbCIgZGF0YS1wcm9qPSJwLW1hcmtldCI+2KjZhtin2YrYqSDYp9mE2LPZiNmCPC9idXR0b24+PC9kaXY+PC9kaXY+CiAgICAgIDx0ZXh0YXJlYSBpZD0iZGVzYyIgcm93cz0iMiIgcGxhY2Vob2xkZXI9ItmF2YTYp9it2LjYqSAo2KfYrtiq2YrYp9ix2YopIj48L3RleHRhcmVhPgogICAgICA8bGFiZWwgY2xhc3M9ImZpZWxkIj7Yp9mE2KzZh9ipINin2YTZhdiz2KrZhNmF2KkgLyDYp9mE2YXZiNix2ZHYryAo2KfYrtiq2YrYp9ix2YopCiAgICAgICAgICA8aW5wdXQgaWQ9InBhcnR5IiBjbGFzcz0iZnVsbCIgbWF4bGVuZ3RoPSIxMDAiIGF1dG9jb21wbGV0ZT0ib2ZmIiB2YWx1ZT0iIj4KICAgICAgICA8L2xhYmVsPgogICAgICA8bGFiZWwgY2xhc3M9ImZpZWxkIj7ZhdmGINi52YfYr9ipICjYp9iu2KrZitin2LHZiik8c2VsZWN0IGlkPSJmb3JlbWFuIiBjbGFzcz0iZnVsbCI+PG9wdGlvbiB2YWx1ZT0iIj7igJQ8L29wdGlvbj48L3NlbGVjdD48L2xhYmVsPgogICAgICA8YnV0dG9uIGNsYXNzPSJidG4iIGlkPSJzYXZlIj7YrdmB2Lg8L2J1dHRvbj48ZGl2IGlkPSJtc2ciIGNsYXNzPSJtc2ciPjwvZGl2PgogICAgICA8ZGl2IGNsYXNzPSJub3RlIG1zZyI+2YTYpyDZitmF2YPZhiDYqti52K/ZitmEINin2YTZgtmK2K8g2KPZiCDYrdiw2YHZhyDYqNi52K8g2KfZhNit2YHYuC48L2Rpdj4=', 'base64').toString('utf8');
+  const ORIENT_JPEG = '/9j/4QAiRXhpZgAASUkqAAgAAAABABIBAwABAAAABgAAAAAAAAD/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYwLjMxLjEwMgD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABNAAEBAAAAAAAAAAAAAAAAAAAABgEBAQEAAAAAAAAAAAAAAAAAAAYHEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAEAAgAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AiwEo38AB/9k=';
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    window.__receiptErrors = [];
+    window.addEventListener('error', ev => window.__receiptErrors.push(String(ev.message || 'error')));
+    const orig = console.error;
+    console.error = function () {
+      try { window.__receiptErrors.push(Array.prototype.map.call(arguments, String).join(' ')); } catch (e) {}
+      return orig.apply(this, arguments);
+    };
+    window.__receiptPick = function (b64, type) {
+      const input = document.querySelector('#receipt-file');
+      if (!input) return false;
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const file = new File([bytes], 'receipt.bin', { type: type || 'image/jpeg' });
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    };
+  })();` });
+  await ev(`(async () => {
+    try { if (typeof db !== 'undefined' && db && db.close) db.close(); } catch (e) {}
+    await new Promise(ok => {
+      const req = indexedDB.deleteDatabase('aj-p0');
+      req.onsuccess = () => ok(1);
+      req.onerror = () => ok(0);
+      req.onblocked = () => ok(0);
+    });
+    return true;
+  })()`);
+  await go(BASE + 'index.html?role=owner&fresh=receipt-off#entry');
+  await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+  await sleep(250);
+  const gateOffHtml = await ev(`(document.querySelector('#main') && document.querySelector('#main').innerHTML) || ''`);
+  if (gateOffHtml !== GATE_OFF_ENTRY) console.log('gate-off html lengths ' + String(gateOffHtml || '').length + ' ' + GATE_OFF_ENTRY.length);
+  check('gate off: owner entry HTML matches the form without a photo card', gateOffHtml === GATE_OFF_ENTRY);
+  check('gate off: no file input', await ev(`!document.querySelector('input[type=file]')`));
+  const phReady = await ev(`(async () => { const list = await indexedDB.databases(); return (list || []).map(d => d && d.name).filter(n => n && String(n).indexOf('aj-ph-') === 0); })()`);
+  check('gate off: no aj-ph database after ready', Array.isArray(phReady) && phReady.length === 0);
+  const savedOff = await ev(`(async () => {
+    const before = (get(K.entries, []) || []).length;
+    const amt = document.querySelector('#amt');
+    if (amt) amt.value = '1000';
+    document.querySelector('#save').click();
+    for (let i = 0; i < 20; i++) {
+      if ((get(K.entries, []) || []).length > before) break;
+      await new Promise(r => setTimeout(r, 50));
+    }
+    const list = await indexedDB.databases();
+    return { saved: (get(K.entries, []) || []).length > before, ph: (list || []).map(d => d && d.name).filter(n => n && String(n).indexOf('aj-ph-') === 0) };
+  })()`);
+  check('gate off: save does not open aj-ph', !!(savedOff && savedOff.saved && savedOff.ph.length === 0));
+  const loggedOff = await ev(`(async () => {
+    await set(K.outbox, []);
+    await set(K.statusPending, []);
+    window.__dialogs = 0;
+    window.alert = function () { window.__dialogs += 1; };
+    window.confirm = function () { window.__dialogs += 1; return false; };
+    window.__deleted = [];
+    const orig = indexedDB.deleteDatabase.bind(indexedDB);
+    indexedDB.deleteDatabase = function (name) { window.__deleted.push(String(name)); return orig(name); };
+    document.querySelector('#logout').click();
+    for (let i = 0; i < 40; i++) {
+      const login = document.querySelector('#login');
+      if (login && login.hidden === false) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const list = await indexedDB.databases();
+    const login = document.querySelector('#login');
+    return {
+      login: !!(login && login.hidden === false),
+      sheet: !!document.querySelector('#confirm-dialog'),
+      deleted: (window.__deleted || []).filter(n => n.indexOf('aj-ph-') === 0),
+      dialogs: window.__dialogs || 0,
+      ph: (list || []).map(d => d && d.name).filter(n => n && String(n).indexOf('aj-ph-') === 0),
+    };
+  })()`);
+  check('gate off: logout with an empty outbox reaches login and opens no sheet', !!(loggedOff && loggedOff.login && !loggedOff.sheet && loggedOff.dialogs === 0));
+  check('gate off: logout does not call deleteDatabase for aj-ph', !!(loggedOff && loggedOff.deleted.length === 0 && loggedOff.ph.length === 0));
+  const gateOffErrors = await ev(`window.__receiptErrors || []`);
+  console.log('receipt gate-off console errors: ' + JSON.stringify(gateOffErrors));
+  check('gate off: no new console error on #entry', Array.isArray(gateOffErrors) && gateOffErrors.length === 0);
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    try {
+      if (new URLSearchParams(location.search).get('receipts') !== '1') return;
+      let current;
+      Object.defineProperty(window, 'ReceiptPhoto', {
+        configurable: true,
+        enumerable: true,
+        get() { return current; },
+        set(api) {
+          if (api && typeof api.setForTest === 'function') api.setForTest(true);
+          current = api;
+        },
+      });
+    } catch (e) {}
+  })();` });
+  await go(BASE + 'index.html?role=owner&receipts=1#entry');
+  await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+  await sleep(250);
+  const inputInfo = await ev(`(() => { const input = document.querySelector('#receipt-file'); if (!input) return null; return { accept: input.getAttribute('accept'), capture: input.hasAttribute('capture') }; })()`);
+  check('gate on: file input accepts images and has no capture attribute', !!(inputInfo && inputInfo.accept === 'image/*' && inputInfo.capture === false));
+  const preview = await ev(`(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 16; canvas.height = 12;
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#48a';
+    g.fillRect(0, 0, 16, 12);
+    const blob = await new Promise(ok => canvas.toBlob(ok, 'image/jpeg', 0.8));
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
+    window.__receiptPick(btoa(bin), 'image/jpeg');
+    for (let i = 0; i < 40; i++) {
+      const img = document.querySelector('#receipt-card img');
+      if (img && String(img.getAttribute('src') || '').indexOf('data:image/jpeg') === 0) {
+        const card = document.querySelector('#receipt-card').innerText || '';
+        return { src: true, remove: card.indexOf('حذف') >= 0, size: card.indexOf('ك.ب') >= 0, title: card.indexOf('صورة الفاتورة (اختياري)') >= 0 };
+      }
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return { src: false };
+  })()`);
+  check('gate on: a synthetic JPEG shows a data URL, حذف, and no size', !!(preview && preview.src && preview.remove && preview.title && !preview.size));
+  const removed = await ev(`(() => { const btn = document.querySelector('#receipt-remove'); if (btn) btn.click(); return !document.querySelector('#receipt-card img'); })()`);
+  check('gate on: حذف drops the thumbnail', removed === true);
+  const big = await ev(`(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 4000; canvas.height = 3000;
+    const g = canvas.getContext('2d');
+    const pixels = g.createImageData(4000, 3000);
+    for (let i = 0; i < pixels.data.length; i += 16) {
+      pixels.data[i] = i % 256; pixels.data[i + 1] = (i * 3) % 256; pixels.data[i + 2] = (i * 7) % 256; pixels.data[i + 3] = 255;
+    }
+    g.putImageData(pixels, 0, 0);
+    const blob = await new Promise(ok => canvas.toBlob(ok, 'image/png'));
+    const result = await ReceiptPhoto.compress(blob);
+    return result.ok ? result.bytes.length : -1;
+  })()`);
+  console.log('synthetic 4000x3000 compressed bytes: ' + big);
+  check('gate on: a 4000x3000 noise canvas compresses to at most 700000 bytes', typeof big === 'number' && big > 0 && big <= 700000);
+  const badType = await ev(`(async () => {
+    const before = (get(K.entries, []) || []).length;
+    window.__receiptPick(btoa(String.fromCharCode(0, 1, 2, 3, 4)), 'image/jpeg');
+    let shown = false;
+    for (let i = 0; i < 30; i++) {
+      const msg = (document.querySelector('#msg') && document.querySelector('#msg').innerText) || '';
+      if (msg.indexOf('صيغة الصورة غير مدعومة. صوّرها مرة ثانية') >= 0) { shown = true; break; }
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const amt = document.querySelector('#amt');
+    if (amt) amt.value = '1500';
+    document.querySelector('#save').click();
+    for (let i = 0; i < 20; i++) {
+      if ((get(K.entries, []) || []).length > before) break;
+      await new Promise(r => setTimeout(r, 50));
+    }
+    const msg = (document.querySelector('#msg') && document.querySelector('#msg').innerText) || '';
+    return { shown, saved: (get(K.entries, []) || []).length > before, still: msg.indexOf('صيغة الصورة غير مدعومة. صوّرها مرة ثانية') >= 0, wait: msg.indexOf('الصورة تنتظر إرسال القيد') >= 0 };
+  })()`);
+  check('gate on: an undecodable file still saves and shows the type message', !!(badType && badType.shown && badType.saved && badType.still && !badType.wait));
+  const tooBig = await ev(`(async () => {
+    const orig = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (cb) { cb(new Blob([new Uint8Array(700001)], { type: 'image/jpeg' })); };
+    const before = (get(K.entries, []) || []).length;
+    const canvas = document.createElement('canvas');
+    canvas.width = 8; canvas.height = 8;
+    canvas.getContext('2d').fillRect(0, 0, 8, 8);
+    const blob = await new Promise(ok => orig.call(canvas, ok, 'image/jpeg', 0.8));
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
+    window.__receiptPick(btoa(bin), 'image/jpeg');
+    let shown = false;
+    for (let i = 0; i < 30; i++) {
+      const msg = (document.querySelector('#msg') && document.querySelector('#msg').innerText) || '';
+      if (msg.indexOf('الصورة كبيرة حتى بعد الضغط') >= 0) { shown = true; break; }
+      await new Promise(r => setTimeout(r, 100));
+    }
+    HTMLCanvasElement.prototype.toBlob = orig;
+    const amt = document.querySelector('#amt');
+    if (amt) amt.value = '1600';
+    document.querySelector('#save').click();
+    for (let i = 0; i < 20; i++) {
+      if ((get(K.entries, []) || []).length > before) break;
+      await new Promise(r => setTimeout(r, 50));
+    }
+    const msg = (document.querySelector('#msg') && document.querySelector('#msg').innerText) || '';
+    return { shown, saved: (get(K.entries, []) || []).length > before, still: msg.indexOf('الصورة كبيرة حتى بعد الضغط') >= 0 };
+  })()`);
+  check('gate on: a still-too-large image still saves and shows the cap message', !!(tooBig && tooBig.shown && tooBig.saved && tooBig.still));
+  const upright = await ev(`(async () => {
+    const bin = atob(${JSON.stringify(ORIENT_JPEG)});
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: 'image/jpeg' });
+    const result = await ReceiptPhoto.compress(blob);
+    if (!result.ok) return { ok: false, reason: result.reason };
+    const text = new TextDecoder('latin1').decode(result.bytes);
+    return { ok: true, w: result.width, h: result.height, exif: text.indexOf('Exif') >= 0 };
+  })()`);
+  console.log('orientation fixture: ' + JSON.stringify(upright));
+  check('gate on: an orientation-6 JPEG is upright once and the output has no EXIF', !!(upright && upright.ok && upright.w === 16 && upright.h === 32 && upright.exif === false));
+  const png = await ev(`(async () => {
+    const orig = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (cb) { cb(new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/png' })); };
+    const canvas = document.createElement('canvas');
+    canvas.width = 8; canvas.height = 8;
+    canvas.getContext('2d').fillRect(0, 0, 8, 8);
+    const blob = await new Promise(ok => orig.call(canvas, ok, 'image/jpeg', 0.8));
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
+    window.__receiptPick(btoa(bin), 'image/jpeg');
+    let shown = false;
+    for (let i = 0; i < 30; i++) {
+      const msg = (document.querySelector('#msg') && document.querySelector('#msg').innerText) || '';
+      if (msg.indexOf('صيغة الصورة غير مدعومة. صوّرها مرة ثانية') >= 0) { shown = true; break; }
+      await new Promise(r => setTimeout(r, 100));
+    }
+    HTMLCanvasElement.prototype.toBlob = orig;
+    return shown;
+  })()`);
+  check('gate on: a PNG encode is refused and shows the type message', png === true);
+  const plainSave = await ev(`(async () => {
+    location.hash = '#home';
+    dispatchEvent(new HashChangeEvent('hashchange'));
+    location.hash = '#entry';
+    dispatchEvent(new HashChangeEvent('hashchange'));
+    const btn = document.querySelector('#receipt-remove');
+    if (btn) btn.click();
+    const before = (get(K.entries, []) || []).map(e => e.id);
+    const amt = document.querySelector('#amt');
+    if (amt) amt.value = '1700';
+    document.querySelector('#save').click();
+    for (let i = 0; i < 20; i++) {
+      if ((get(K.entries, []) || []).length > before.length) break;
+      await new Promise(r => setTimeout(r, 50));
+    }
+    const ids = (get(K.entries, []) || []).map(e => e.id);
+    const added = ids.filter(id => before.indexOf(id) < 0);
+    const msg = document.querySelector('#msg');
+    return { html: msg ? msg.innerHTML : '', out: added.length === 1 && (get(K.outbox, []) || []).indexOf(added[0]) >= 0 };
+  })()`);
+  check('gate on: حفظ with no photo keeps the saved pill and the outbox', plainSave && plainSave.html === '<span class="pill warn">✓ حُفظ على الهاتف · لم يُرسل بعد</span>' && plainSave.out === true);
+  const thrownAttach = await ev(`(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 8; canvas.height = 8;
+    canvas.getContext('2d').fillRect(0, 0, 8, 8);
+    const blob = await new Promise(ok => canvas.toBlob(ok, 'image/jpeg', 0.8));
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
+    window.__receiptPick(btoa(bin), 'image/jpeg');
+    for (let i = 0; i < 30; i++) {
+      if (document.querySelector('#receipt-card img')) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const orig = ReceiptStore.attachLocal;
+    ReceiptStore.attachLocal = function () { throw new Error('attach-boom'); };
+    const before = (get(K.entries, []) || []).length;
+    const amt = document.querySelector('#amt');
+    if (amt) amt.value = '1750';
+    document.querySelector('#save').click();
+    await new Promise(r => setTimeout(r, 80));
+    const text = (document.querySelector('#msg') && document.querySelector('#msg').innerText) || '';
+    ReceiptStore.attachLocal = orig;
+    return { saved: (get(K.entries, []) || []).length > before, boom: text.indexOf('attach-boom') >= 0, pill: text.indexOf('حُفظ على الهاتف') >= 0 };
+  })()`);
+  check('gate on: a throwing attachLocal still leaves the saved entry', !!(thrownAttach && thrownAttach.saved && thrownAttach.pill && !thrownAttach.boom));
+  const idbFail = await ev(`(async () => {
+    const orig = indexedDB.open.bind(indexedDB);
+    indexedDB.open = function (name) {
+      if (String(name).indexOf('aj-ph-') === 0) {
+        const request = {};
+        setTimeout(() => { if (request.onerror) request.onerror(); }, 0);
+        return request;
+      }
+      return orig(name);
+    };
+    const canvas = document.createElement('canvas');
+    canvas.width = 8; canvas.height = 8;
+    canvas.getContext('2d').fillRect(0, 0, 8, 8);
+    const blob = await new Promise(ok => canvas.toBlob(ok, 'image/jpeg', 0.8));
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
+    window.__receiptPick(btoa(bin), 'image/jpeg');
+    for (let i = 0; i < 30; i++) {
+      if (document.querySelector('#receipt-card img')) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const before = (get(K.entries, []) || []).length;
+    const amt = document.querySelector('#amt');
+    if (amt) amt.value = '1800';
+    document.querySelector('#save').click();
+    let text = '';
+    for (let i = 0; i < 30; i++) {
+      text = (document.querySelector('#msg') && document.querySelector('#msg').innerText) || '';
+      if ((get(K.entries, []) || []).length > before && text.indexOf('تعذر حفظ الصورة على الهاتف') >= 0) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    indexedDB.open = orig;
+    return { saved: (get(K.entries, []) || []).length > before, idb: text.indexOf('تعذر حفظ الصورة على الهاتف') >= 0, wait: text.indexOf('الصورة تنتظر إرسال القيد') >= 0 };
+  })()`);
+  check('gate on: an IndexedDB failure still saves and shows the phone message', !!(idbFail && idbFail.saved && idbFail.idb && !idbFail.wait));
+  const kept = await ev(`(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 20; canvas.height = 14;
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#c43';
+    g.fillRect(0, 0, 20, 14);
+    const blob = await new Promise(ok => canvas.toBlob(ok, 'image/jpeg', 0.8));
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
+    window.__receiptPick(btoa(bin), 'image/jpeg');
+    for (let i = 0; i < 30; i++) {
+      if (document.querySelector('#receipt-card img')) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const before = (get(K.entries, []) || []).length;
+    const amt = document.querySelector('#amt');
+    if (amt) amt.value = '1900';
+    document.querySelector('#save').click();
+    let text = '';
+    for (let i = 0; i < 40; i++) {
+      text = (document.querySelector('#msg') && document.querySelector('#msg').innerText) || '';
+      if (text.indexOf('الصورة تنتظر إرسال القيد') >= 0) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return { saved: (get(K.entries, []) || []).length > before, wait: text.indexOf('الصورة تنتظر إرسال القيد') >= 0, pill: text.indexOf('حُفظ على الهاتف') >= 0 };
+  })()`);
+  check('gate on: a kept photo shows the waiting pill next to the saved pill', !!(kept && kept.saved && kept.wait && kept.pill));
+  const sheet = await ev(`(async () => {
+    await set(K.outbox, []);
+    await set(K.statusPending, []);
+    await set(K.syncErrors, {});
+    await set(K.slotLosers, {});
+    await set(K.linkRefusals, {});
+    await set(K.rejectedExportedIds, []);
+    window.__dialogs = 0;
+    window.alert = function () { window.__dialogs += 1; };
+    window.confirm = function () { window.__dialogs += 1; return false; };
+    document.querySelector('#logout').click();
+    for (let i = 0; i < 30; i++) {
+      if (document.querySelector('#receipt-logout-back')) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const box = document.querySelector('#confirm-dialog');
+    const text = box ? box.innerText : '';
+    return {
+      text12: text.indexOf('يوجد صور فواتير لم تُرسل. أرسلها أولاً ثم اخرج') >= 0,
+      back: text.indexOf('رجوع') >= 0,
+      dialogs: window.__dialogs || 0,
+      signedIn: document.querySelector('#login').hidden === true,
+      text,
+    };
+  })()`);
+  console.log('receipt sheet: ' + JSON.stringify(sheet));
+  check('gate on: an unsent photo opens the in-app sheet and no native dialog', !!(sheet && sheet.text12 && sheet.back && sheet.dialogs === 0 && sheet.signedIn));
+  const receiptStay = await ev(`(() => {
+    const back = document.querySelector('#receipt-logout-back');
+    if (back) back.click();
+    return { sheet: !!document.querySelector('#confirm-dialog'), signedIn: document.querySelector('#login').hidden === true };
+  })()`);
+  check('gate on: رجوع closes the sheet and the session stays', !!(receiptStay && !receiptStay.sheet && receiptStay.signedIn));
+  const quotaNote = await ev(`(async () => {
+    location.hash = '#entry';
+    dispatchEvent(new HashChangeEvent('hashchange'));
+    const estimate = async () => ({ quota: 100, usage: 0 });
+    if (!navigator.storage) navigator.storage = {};
+    navigator.storage.estimate = estimate;
+    const canvas = document.createElement('canvas');
+    canvas.width = 12; canvas.height = 12;
+    canvas.getContext('2d').fillRect(0, 0, 12, 12);
+    const blob = await new Promise(ok => canvas.toBlob(ok, 'image/jpeg', 0.8));
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
+    window.__receiptPick(btoa(bin), 'image/jpeg');
+    for (let i = 0; i < 30; i++) {
+      if (document.querySelector('#receipt-card img')) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const amt = document.querySelector('#amt');
+    if (amt) amt.value = '2100';
+    document.querySelector('#save').click();
+    let text = '';
+    for (let i = 0; i < 30; i++) {
+      text = (document.querySelector('#msg') && document.querySelector('#msg').innerText) || '';
+      if (text.indexOf('مساحة الهاتف قليلة. القيد ينحفظ بدون صورة') >= 0) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return text.indexOf('مساحة الهاتف قليلة. القيد ينحفظ بدون صورة') >= 0;
+  })()`);
+  check('gate on: a low phone quota shows the quota message and keeps the entry', quotaNote === true);
+  const syncNote = await ev(`(async () => {
+    await new Promise((ok, no) => {
+      const request = indexedDB.open('aj-ph-' + me().uid, 1);
+      request.onsuccess = () => {
+        const tx = request.result.transaction(['photos', 'state'], 'readwrite');
+        tx.objectStore('photos').clear();
+        tx.objectStore('state').clear();
+        tx.oncomplete = () => ok(1);
+        tx.onerror = () => no(tx.error);
+      };
+      request.onerror = () => no(request.error);
+    });
+    const bytes = new Uint8Array([3, 1, 4, 1, 5]);
+    const sha = await ReceiptPhoto.sha256Hex(bytes);
+    window.__commits = 0;
+    await ReceiptStore.attachLocal({
+      entryId: 'sync-photo', projectId: 'p-school', entryCreatedBy: me().uid,
+      createdAtDevice: Date.now(), deviceId: (typeof deviceId === 'string' && deviceId) || 'dev-receipt',
+    }, { bytes, width: 8, height: 8, sha256: sha }, { uid: me().uid, estimate: async () => ({ quota: 1e15, usage: 0 }) });
+    set(K.syncErrors, { 'sync-photo': 'رُفض الإرسال' });
+    location.hash = '#entry';
+    await ReceiptStore.kick({
+      uid: me().uid,
+      sessionOpen: () => true,
+      outbox: () => [],
+      syncErrors: () => get(K.syncErrors, {}) || {},
+      commit() { window.__commits += 1; return Promise.resolve(); },
+      showNotice(kind) { if (window.showReceiptNotice) window.showReceiptNotice(kind); },
+    });
+    const text = (document.querySelector('#msg') && document.querySelector('#msg').innerText) || '';
+    return { text: text.indexOf('لن تُرسل الصورة لأن القيد مرفوض') >= 0, commits: window.__commits };
+  })()`);
+  check('gate on: a refused entry shows the sync message and does not upload', !!(syncNote && syncNote.text && syncNote.commits === 0));
+  const budgetNote = await ev(`(async () => {
+    await new Promise((ok, no) => {
+      const request = indexedDB.open('aj-ph-' + me().uid, 1);
+      request.onsuccess = () => {
+        const tx = request.result.transaction(['photos', 'state'], 'readwrite');
+        tx.objectStore('photos').clear();
+        tx.objectStore('state').clear();
+        tx.oncomplete = () => ok(1);
+        tx.onerror = () => no(tx.error);
+      };
+      request.onerror = () => no(request.error);
+    });
+    const bytes = new Uint8Array([8, 6, 7, 5]);
+    const sha = await ReceiptPhoto.sha256Hex(bytes);
+    window.__commits = 0;
+    await ReceiptStore.attachLocal({
+      entryId: 'budget-photo', projectId: 'p-school', entryCreatedBy: me().uid,
+      createdAtDevice: Date.now(), deviceId: (typeof deviceId === 'string' && deviceId) || 'dev-receipt',
+    }, { bytes, width: 8, height: 8, sha256: sha }, { uid: me().uid, estimate: async () => ({ quota: 1e15, usage: 0 }) });
+    location.hash = '#entry';
+    await ReceiptStore.kick({
+      uid: me().uid,
+      sessionOpen: () => true,
+      outbox: () => [],
+      syncErrors: () => ({}),
+      readUsage: async () => ({ bytes: 700000000 }),
+      commit() { window.__commits += 1; return Promise.resolve(); },
+      showNotice(kind) { if (window.showReceiptNotice) window.showReceiptNotice(kind); },
+    });
+    const text = (document.querySelector('#msg') && document.querySelector('#msg').innerText) || '';
+    return { text: text.indexOf('مساحة الصور امتلأت. القيد ينحفظ بدون صورة') >= 0, commits: window.__commits };
+  })()`);
+  check('gate on: a full photo budget shows the budget message and does not upload', !!(budgetNote && budgetNote.text && budgetNote.commits === 0));
+  const refusedOut = await ev(`(async () => {
+    await new Promise((ok, no) => {
+      const request = indexedDB.open('aj-ph-' + me().uid, 1);
+      request.onsuccess = () => {
+        const tx = request.result.transaction('photos', 'readwrite');
+        const store = tx.objectStore('photos');
+        const all = store.getAll();
+        all.onsuccess = () => {
+          (all.result || []).forEach(row => {
+            if (row && row.status !== 'refused' && row.status !== 'budget') store.delete(row.entryId);
+          });
+        };
+        tx.oncomplete = () => ok(1);
+        tx.onerror = () => no(tx.error);
+      };
+      request.onerror = () => no(request.error);
+    });
+    await set(K.outbox, []);
+    await set(K.statusPending, []);
+    set(K.syncErrors, {});
+    window.__dialogs = 0;
+    window.alert = function () { window.__dialogs += 1; };
+    window.confirm = function () { window.__dialogs += 1; return false; };
+    document.querySelector('#logout').click();
+    for (let i = 0; i < 40; i++) {
+      const login = document.querySelector('#login');
+      if (login && login.hidden === false) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const login = document.querySelector('#login');
+    return { login: !!(login && login.hidden === false), sheet: !!document.querySelector('#receipt-logout-back'), dialogs: window.__dialogs || 0 };
+  })()`);
+  check('gate on: a refused photo does not block logout', !!(refusedOut && refusedOut.login && !refusedOut.sheet && refusedOut.dialogs === 0));
+  await go(BASE + 'index.html?role=owner&receipts=1#entry');
+  await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+  await sleep(250);
+  const cleanOut = await ev(`(async () => {
+    await set(K.outbox, []);
+    await set(K.statusPending, []);
+    window.__dialogs = 0;
+    window.alert = function () { window.__dialogs += 1; };
+    window.confirm = function () { window.__dialogs += 1; return false; };
+    document.querySelector('#logout').click();
+    for (let i = 0; i < 40; i++) {
+      const login = document.querySelector('#login');
+      if (login && login.hidden === false) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const login = document.querySelector('#login');
+    return { login: !!(login && login.hidden === false), sheet: !!document.querySelector('#confirm-dialog'), dialogs: window.__dialogs || 0 };
+  })()`);
+  check('gate on: logout with no photos reaches login and opens no sheet', !!(cleanOut && cleanOut.login && !cleanOut.sheet && cleanOut.dialogs === 0));
+  await go(BASE + 'index.html?role=owner&receipts=1#entry');
+  await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+  await sleep(200);
+  const five = await ev(`(async () => {
+    const kinds = ['noise', 'blocks', 'gradient', 'white', 'busy'];
+    const sizes = [];
+    for (const kind of kinds) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1800; canvas.height = 1200;
+      const g = canvas.getContext('2d');
+      if (kind === 'noise') {
+        const pixels = g.createImageData(1800, 1200);
+        for (let i = 0; i < pixels.data.length; i += 16) {
+          pixels.data[i] = (i * 17) % 256; pixels.data[i + 1] = (i * 3) % 256; pixels.data[i + 2] = (i * 9) % 256; pixels.data[i + 3] = 255;
+        }
+        g.putImageData(pixels, 0, 0);
+      } else if (kind === 'blocks') {
+        for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+          g.fillStyle = (x + y) % 2 ? '#246' : '#ccc';
+          g.fillRect(x * 225, y * 150, 225, 150);
+        }
+      } else if (kind === 'gradient') {
+        const grd = g.createLinearGradient(0, 0, 1800, 1200);
+        grd.addColorStop(0, '#fff'); grd.addColorStop(1, '#123');
+        g.fillStyle = grd; g.fillRect(0, 0, 1800, 1200);
+      } else if (kind === 'white') {
+        g.fillStyle = '#fff'; g.fillRect(0, 0, 1800, 1200);
+        g.fillStyle = '#222'; g.fillRect(12, 12, 30, 16);
+      } else {
+        g.fillStyle = '#fff'; g.fillRect(0, 0, 1800, 1200);
+        for (let i = 0; i < 500; i++) {
+          g.fillStyle = i % 2 ? '#000' : '#ddd';
+          g.fillRect((i * 13) % 1800, (i * 7) % 1200, 2, 2);
+        }
+      }
+      const blob = await new Promise(ok => canvas.toBlob(ok, 'image/png'));
+      const result = await ReceiptPhoto.compress(blob);
+      sizes.push(result.ok ? result.bytes.length : -1);
+    }
+    return sizes;
+  })()`);
+  console.log('synthetic receipt-like compress bytes: ' + JSON.stringify(five));
+  check('gate on: five synthetic receipt-like canvases each compress to at most 700000 bytes', Array.isArray(five) && five.length === 5 && five.every(n => n > 0 && n <= 700000));
   const p = results.filter(r => r[1]).length; console.log(`browser checks: ${p}/${results.length} passed`);
   ws.close(); chrome.kill(); process.exit(p === results.length ? 0 : 1);
 })().catch(e => { console.error(e); if (chrome) chrome.kill(); process.exit(2); });
