@@ -464,3 +464,15 @@ Statuses above stay as they are. This file does not say the app is pstack-compli
 | `principle-test-behavior-not-implementation` | The browser checks find `#project-export` by id, read the card numbers, and stub the share. They do not look up the serialiser by name.                                              |
 | `architect`                                  | Sketch r2, sha256 `007c74d2fc2b7df43b8adad54a2ef1796b1021e81c50795ba03260bec6e1a775`.                                                                                                |
 | `opening-a-pr`                               | One draft pull request against `main`, [#128](https://github.com/ahlaljazera8-ctrl/ahl-aljazeera-accounting/pull/128). It waits for Ameer. It does not merge and it does not deploy. |
+
+## Project export PR-5
+
+Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». `public/` changes, so the service worker is `aj-p0-v96`. `firestore.rules` is not edited. Nothing is deployed and `docs/backup/Code.gs` is not pasted. Do not merge. Do not deploy.
+
+New undated contractor rows keep the phone's entry time. The project export already prints «التاريخ يوم إدخاله بالتلفون» for that day. The draft is [#129](https://github.com/ahlaljazera8-ctrl/ahl-aljazeera-accounting/pull/129). It waits for Ameer.
+
+| Skill          | This pull request                                                                                                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `feature`      | `stamp` and `reviewDoc` write `createdAtDevice` on the phone. `Sync.toRemote` drops it. No rules change and no CSV builder change.                                                   |
+| `architect`    | Sketch r2, sha256 `b82b3fdd467bf74cfbdbb083426ab97fff07995e3aaa54f342a387ea71fe664b`.                                                                                                |
+| `opening-a-pr` | One draft pull request against `main`, [#129](https://github.com/ahlaljazera8-ctrl/ahl-aljazeera-accounting/pull/129). It waits for Ameer. It does not merge and it does not deploy. |

@@ -505,6 +505,7 @@
       targetId,
       createdBy: typeof src.createdBy === 'string' ? src.createdBy : '',
       createdAtServer: null,
+      createdAtDevice: Date.now(),
       deviceId: deviceOf(src),
       effect: { cost: 0, person: 0, cash: 0 },
     };

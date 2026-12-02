@@ -946,7 +946,9 @@ test('builder keys stay inside the live allowlist', () => {
   subset(advance, CASH_KEYS);
   subset(returned, POINTER_KEYS);
   subset(refund, POINTER_KEYS);
-  subset(review, REVW_KEYS);
+  subset(review, REVW_KEYS, ['createdAtDevice']);
+  assert.equal(typeof review.createdAtDevice, 'number');
+  assert.equal(Object.prototype.hasOwnProperty.call(Sync.toRemote(review), 'createdAtDevice'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(review, 'amount'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(review, 'txnDate'), false);
 });
@@ -1752,5 +1754,84 @@ test('SHIPPED payment writes stay closed the day before and open on the start da
         assert.equal(saved.length, 1);
       }
     });
+  }
+});
+
+test('reviewDoc keeps the phone\'s entry time and toRemote drops it', () => {
+  reset();
+  seedApproval(600000);
+  store.accountTxns.push(cashRow(PAY_ID, 'payLabor', 600000));
+  const at = Date.parse('2026-12-01T21:30:00Z');
+  const RealDate = Date;
+  class FixedDate extends RealDate {
+    /** @param {number} [ms] */
+    constructor(ms) {
+      if (arguments.length === 0) super(at);
+      else super(/** @type {number} */ (ms));
+    }
+    static now() { return at; }
+  }
+  g.Date = FixedDate;
+  const today = g.today;
+  g.today = () => '2026-12-02';
+  try {
+    const review = Pay.reviewDoc(header({ targetId: PAY_ID }));
+    const doc = /** @type {any} */ (review.doc);
+    assert.equal(review.errors.length, 0);
+    assert.equal(typeof doc.createdAtDevice, 'number');
+    assert.equal(Number.isInteger(doc.createdAtDevice), true);
+    assert.equal(doc.createdAtDevice, at);
+    assert.equal(doc.createdAtServer, null);
+    assert.equal(Object.prototype.hasOwnProperty.call(Sync.toRemote(doc), 'createdAtDevice'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(doc, 'txnDate'), false);
+  } finally {
+    g.Date = RealDate;
+    g.today = today;
+  }
+});
+
+test('toRemote strips createdAtDevice from a raw revw_ doc, and the four cash writers still carry none', () => {
+  const raw = {
+    id: 'revw_x',
+    docType: 'accountTxn',
+    kind: 'revw',
+    purpose: 'payLabor',
+    ledger: 'labor',
+    projectId: 'job',
+    partyId: 'party-1',
+    currency: 'IQD',
+    fxRate: 1,
+    targetId: PAY_ID,
+    createdBy: 'u-ameer',
+    createdByName: 'أمير',
+    createdAtServer: null,
+    deviceId: 'phone',
+    createdAtDevice: 123,
+  };
+  const remote = Sync.toRemote(/** @type {any} */ (raw));
+  assert.equal(Object.prototype.hasOwnProperty.call(remote, 'createdAtDevice'), false);
+  for (const key of REVW_KEYS) {
+    if (raw[key] == null) continue;
+    assert.equal(Object.prototype.hasOwnProperty.call(remote, key), true, key);
+    assert.equal(remote[key], raw[key], key);
+  }
+  reset();
+  seedApproval(600000);
+  store.accountTxns.push(cashRow(PAY_ID, 'payLabor', 600000));
+  store.accountTxns.push(cashRow(ADV_ID, 'advanceLabor', 100000));
+  /** @type {Array<'payLabor' | 'advanceLabor' | 'returnAdvance' | 'refundLabor'>} */
+  const purposes = ['payLabor', 'advanceLabor', 'returnAdvance', 'refundLabor'];
+  for (const purpose of purposes) {
+    const targetId = purpose === 'returnAdvance' ? ADV_ID : purpose === 'refundLabor' ? PAY_ID : '';
+    const built = Pay.cashDoc(purpose, header({
+      id: 'dddddddd-bbbb-cccc-dddd-' + purpose,
+      amount: 10,
+      targetId,
+    }));
+    const doc = /** @type {any} */ (built.doc);
+    assert.equal(built.errors.length, 0, purpose);
+    assert.equal(Object.prototype.hasOwnProperty.call(doc, 'createdAtDevice'), false, purpose);
+    const sent = Sync.toRemote(doc);
+    assert.equal(Object.prototype.hasOwnProperty.call(sent, 'createdAtDevice'), false, purpose);
   }
 });

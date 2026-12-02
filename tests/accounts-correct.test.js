@@ -396,6 +396,8 @@ test('T-I4 reject shape', () => {
   assert.equal(built.doc && built.doc.id, 'rej_' + M2);
   const remote = Sync.toRemote(/** @type {any} */ (built.doc));
   for (const key of keptKeys(/** @type {any} */ (built.doc))) assert.equal(Object.prototype.hasOwnProperty.call(remote, key), true, key);
+  assert.equal(typeof built.doc.createdAtDevice, 'number');
+  assert.equal(Object.prototype.hasOwnProperty.call(remote, 'createdAtDevice'), false);
   store.accountTxns = [cash('pay1', 'payLabor')];
   assert.deepEqual(Correct.rejectDoc(Object.assign({ targetId: 'pay1' }, WHO)).errors, ['method']);
   store.accountTxns = [labor(M2), approval('appr_' + M2, M2, 1000)];
@@ -544,6 +546,8 @@ test('T-I9 builder keys are a subset of Sync.toRemote, and rev has no txnDate', 
     for (const key of keptKeys(/** @type {any} */ (doc))) {
       assert.equal(Object.prototype.hasOwnProperty.call(remote, key), true, key);
     }
+    assert.equal(typeof doc.createdAtDevice, 'number');
+    assert.equal(Object.prototype.hasOwnProperty.call(remote, 'createdAtDevice'), false);
   }
   const rev = docs[4];
   assert.equal(rev && Object.prototype.hasOwnProperty.call(rev, 'txnDate'), false);
@@ -1264,4 +1268,86 @@ test('a missing viewApi.money still prints the plain dinar amount', () => {
     assert.equal(html.includes('<span>السلف المصروفة له</span></div>'), false);
     assert.equal(html.includes('<b class="num">'), false);
   });
+});
+
+test('new correction rows keep the phone\'s entry time (frozen clock)', () => {
+  const AT = Date.parse('2026-12-01T21:30:00Z');
+  const real = Date.now;
+  Date.now = () => AT;
+  try {
+    reset();
+    seedUnit();
+    const ended = Correct.endMeasurementDocs(Object.assign({ targetId: 'appr_m1', reason: 'سبب' }, WHO));
+    assert.equal(ended.errors.length, 0);
+    assert.ok(ended.docs.length >= 1);
+    for (const doc of ended.docs) {
+      assert.equal(typeof doc.createdAtDevice, 'number');
+      assert.equal(Number.isInteger(doc.createdAtDevice), true);
+      assert.equal(doc.createdAtDevice, AT);
+      assert.equal(doc.createdAtServer, null);
+    }
+
+    reset();
+    seedUnit();
+    store.accountTxns = store.accountTxns.concat([labor(M2), cash('pay1', 'payLabor', { amount: 10 })]);
+    const deductDoc = Correct.deductDoc(Object.assign({ targetId: 'appr_m1', amount: 50000, reason: 'سبب' }, WHO)).doc;
+    store.accountTxns = store.accountTxns.concat([deductDoc]);
+    const docs = [
+      deductDoc,
+      Correct.approveDeductDoc(Object.assign({ targetId: 'd1appr_m1' }, WHO)).doc,
+      Correct.rejectDoc(Object.assign({ targetId: M2 }, WHO)).doc,
+      Correct.supersedeDoc(Object.assign({ targetId: M2, qty: 2 }, WHO)).doc,
+      Correct.reversalDoc(Object.assign({ targetId: 'pay1', reason: 'سبب' }, WHO)).doc,
+    ];
+    for (const doc of docs) {
+      assert.ok(doc);
+      assert.equal(typeof doc.createdAtDevice, 'number');
+      assert.equal(Number.isInteger(doc.createdAtDevice), true);
+      assert.equal(doc.createdAtDevice, AT);
+      assert.equal(doc.createdAtServer, null);
+    }
+  } finally {
+    Date.now = real;
+  }
+});
+
+/**
+ * @param {Record<string, unknown>} doc
+ */
+function sentKeys(doc) {
+  return Object.keys(doc).filter(key => key !== 'docType' && key !== 'effect' && key !== 'createdAtDevice' && doc[key] != null).sort();
+}
+
+test('toRemote never sends createdAtDevice for the correction kinds', () => {
+  reset();
+  seedUnit();
+  store.accountTxns = store.accountTxns.concat([labor(M2), cash('pay1', 'payLabor', { amount: 10 })]);
+  const deductDoc = Correct.deductDoc(Object.assign({ targetId: 'appr_m1', amount: 50000, reason: 'سبب' }, WHO)).doc;
+  store.accountTxns = store.accountTxns.concat([deductDoc]);
+  const docs = [
+    deductDoc,
+    Correct.approveDeductDoc(Object.assign({ targetId: 'd1appr_m1' }, WHO)).doc,
+    Correct.rejectDoc(Object.assign({ targetId: M2 }, WHO)).doc,
+    Correct.supersedeDoc(Object.assign({ targetId: M2, qty: 2 }, WHO)).doc,
+    Correct.reversalDoc(Object.assign({ targetId: 'pay1', reason: 'سبب' }, WHO)).doc,
+  ];
+  for (const doc of docs) {
+    assert.ok(doc);
+    assert.equal(typeof doc.createdAtDevice, 'number');
+    const remote = Sync.toRemote(/** @type {any} */ (doc));
+    assert.equal(Object.prototype.hasOwnProperty.call(remote, 'createdAtDevice'), false);
+    assert.deepEqual(Object.keys(remote).sort(), sentKeys(/** @type {Record<string, unknown>} */ (doc)));
+  }
+  const raws = [
+    { id: 'rej_raw', docType: 'accountTxn', kind: 'rej', targetId: 't', createdBy: 'u-ameer', deviceId: 'phone', createdAtDevice: 123 },
+    { id: 'rev_raw', docType: 'accountTxn', kind: 'rev', purpose: 'payLabor', ledger: 'labor', projectId: 'p-school', partyId: 'party-1', createdAtDevice: 123 },
+    { id: 'appr_raw', docType: 'accountTxn', kind: 'appr', purpose: 'approveDeduct', targetId: 'd1', createdBy: 'u-ameer', deviceId: 'phone', createdAtDevice: 123 },
+    { id: 'ded_raw', docType: 'accountTxn', kind: 'body', purpose: 'deduct', targetId: 'appr_m1', amount: 10, cumAmount: 10, createdAtDevice: 123 },
+    { id: 'sup_raw', docType: 'accountTxn', kind: 'sup', purpose: 'laborQty', supersedesId: M2, qty: 2, createdAtDevice: 123 },
+  ];
+  for (const raw of raws) {
+    const remote = Sync.toRemote(/** @type {any} */ (raw));
+    assert.equal(Object.prototype.hasOwnProperty.call(remote, 'createdAtDevice'), false, raw.id);
+    assert.equal(remote.id, raw.id, raw.id);
+  }
 });
