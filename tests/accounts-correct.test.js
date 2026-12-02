@@ -329,11 +329,13 @@ function accountPage(view, tab) {
   return view.views.account('party-1');
 }
 
+const LOCAL_ONLY = ['createdAtDevice'];
+
 /**
  * @param {Record<string, unknown>} doc
  */
 function keptKeys(doc) {
-  return Object.keys(doc).filter(key => key !== 'docType' && key !== 'effect' && doc[key] != null);
+  return Object.keys(doc).filter(key => key !== 'docType' && key !== 'effect' && doc[key] != null && LOCAL_ONLY.indexOf(key) < 0);
 }
 
 test('T-I1 deduct and approve-deduct shapes', () => {

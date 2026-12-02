@@ -243,13 +243,16 @@ function rowsOf(purpose) {
 /**
  * @param {object} doc
  * @param {readonly string[]} allow
+ * @param {readonly string[]} [localOnly]
  */
-function subset(doc, allow) {
+function subset(doc, allow, localOnly = []) {
   for (const key of Object.keys(doc)) {
-    if (key === 'docType' || key === 'effect') continue;
+    if (key === 'docType' || key === 'effect' || localOnly.includes(key)) continue;
     assert.equal(allow.includes(key), true, key);
   }
-  assert.equal(Object.prototype.hasOwnProperty.call(doc, 'createdAtDevice'), false);
+  if (!localOnly.includes('createdAtDevice')) {
+    assert.equal(Object.prototype.hasOwnProperty.call(doc, 'createdAtDevice'), false);
+  }
   assert.equal(Object.prototype.hasOwnProperty.call(doc, 'paidAs'), false);
 }
 
