@@ -1624,6 +1624,20 @@ let chrome;
       if (fig.advance) list.push(txn('pr2-' + name + '-adv', 'advanceLabor', fig.advance, 'p-school'));
       return list;
     }
+    function stripExportChrome() {
+      const button = document.querySelector('#project-export');
+      const note = document.querySelector('#project-export-note');
+      const present = !!button;
+      if (button) button.remove();
+      if (note) note.remove();
+      return present;
+    }
+    function dueLabelText() {
+      const card = document.querySelector('#main .card');
+      const rows = card ? [...card.querySelectorAll('.kv')] : [];
+      const span = rows[3] && rows[3].querySelector('span');
+      return span ? String(span.textContent || '') : '';
+    }
     async function show(name, fig, withRefused) {
       const errors = {};
       if (withRefused) {
@@ -1641,10 +1655,16 @@ let chrome;
       await set(K.terms, {});
       await set(K.amendments, []);
       await set(K.entries, rowsFor(name, fig, withRefused));
+      state.deleteMsg = '';
       if (location.hash !== '#project/p-school') location.hash = '#project/p-school';
       render();
+      const exportButton = stripExportChrome();
       const main = document.querySelector('#main');
-      return { text: main ? main.innerText : '', figures: readFigures() };
+      const text = main ? main.innerText : '';
+      const figures = readFigures();
+      const dueLabel = dueLabelText();
+      render();
+      return { text: text, figures: figures, exportButton: exportButton, dueLabel: dueLabel };
     }
     let result = { error: 'not run', entryCount: snap.entries.length, wantStart: snap.start };
     try {
@@ -1653,7 +1673,7 @@ let chrome;
         const fig = spec.states[name];
         const bare = await show(name, fig, false);
         const full = await show(name, fig, true);
-        states.push({ name: name, text: full.text, figures: full.figures, bare: bare.figures });
+        states.push({ name: name, text: full.text, figures: full.figures, bare: bare.figures, dueLabel: full.dueLabel, exportButton: full.exportButton, bareButton: bare.exportButton });
       }
       result = { states: states, entryCount: snap.entries.length, wantStart: snap.start };
     } catch (err) {
@@ -1696,6 +1716,14 @@ let chrome;
   if (screenOk && (screenPack.restoredEntries !== screenPack.entryCount || screenPack.restoredStart !== screenPack.wantStart)) {
     screenOk = false;
     console.log('project screen figures restore ' + JSON.stringify({ restoredEntries: screenPack.restoredEntries, entryCount: screenPack.entryCount, restoredStart: screenPack.restoredStart, wantStart: screenPack.wantStart }));
+  }
+  if (screenOk) {
+    const s1 = screenPack.states.find(row => row.name === 'S1');
+    const s2 = screenPack.states.find(row => row.name === 'S2');
+    if (!(s1 && s2 && s1.dueLabel && s2.dueLabel && s1.dueLabel !== s2.dueLabel)) {
+      screenOk = false;
+      console.log('project screen due labels ' + JSON.stringify({ s1: s1 && s1.dueLabel, s2: s2 && s2.dueLabel }));
+    }
   }
   if (screenOk) {
     for (const row of screenPack.states) {
