@@ -692,6 +692,27 @@ function ownerDue(projectId) {
   const txns = get(K.accountTxns, []);
   return Accounts.projectDue(projectId, txns, errs, Accounts.CONTRACTOR_COST_START);
 }
+/**
+ * @typedef {{ received: number, spent: number, due: number, total: number, profit: number }} ProjectScreenFigures
+ */
+
+/**
+ * The owner figures of one project page, from the same reads and the same expressions the page used inline
+ * (render.js:794, 797-800 before PR-2). Reads data() itself, so the caller passes only the id.
+ * Owner only: for any other role `received` is not defined by Ledger.projectSummary (public/ledger.js:144-148), so
+ * callers keep their own role gate (views.project: L.can(u, 'owner'); PR-3: L.canExportCSV(u)).
+ * @param {string} projectId
+ * @returns {ProjectScreenFigures}
+ */
+function projectScreenFigures(projectId) {
+  const { u, entries } = data();
+  const s = L.projectSummary(u, counts(entries.filter(e => e.projectId === projectId)));
+  const received = /** @type {number} */ (s.received);
+  const spent = ownerSpent(projectId, entries);
+  const due = ownerDue(projectId);
+  const total = spent + due;
+  return { received, spent, due, total, profit: received - total };
+}
 const views = {
   home() {
     const { u, projects, entries } = data();
@@ -794,13 +815,10 @@ const views = {
     const es = entries.filter(e => e.projectId === id); const s = L.projectSummary(u, counts(es));
     let card = `<div class="kv"><span>المصروف</span>${money(s.spent)}</div>${Object.entries(s.byType).map(([k, v]) => `<div class="kv"><span>${L.ENTRY_TYPES[k].label}</span><b class="num">${L.fmt(v)}</b></div>`).join('')}`;
     if (L.can(u, 'owner')) {
-      const spent = ownerSpent(id, entries);
-      const due = ownerDue(id);
-      const total = spent + due;
-      const profit = /** @type {number} */ (s.received) - total;
+      const { received, spent, due, total, profit } = projectScreenFigures(id);
       const dueLabel = due < 0 ? 'سلف زايدة على المقاولين' : 'المستحق للمقاولين';
       const dueShown = due < 0 ? Math.abs(due) : due;
-      card = `${contractFields(p)}<div class="kv"><span>المقبوض</span>${money(s.received)}</div><div class="kv"><span>المصروف</span>${money(spent)}</div>
+      card = `${contractFields(p)}<div class="kv"><span>المقبوض</span>${money(received)}</div><div class="kv"><span>المصروف</span>${money(spent)}</div>
          <div class="kv"><span>${dueLabel}</span>${money(dueShown)}</div>
          <div class="kv"><span>الكلفة الكلية</span>${money(total)}</div>
          <div class="kv"><span>الربح</span><span class="${profit < 0 ? 'bad' : 'ok'}">${money(profit)}</span></div><div class="note">الربح = المقبوض − الكلفة الكلية (المصروف + المستحق للمقاولين)</div>`;

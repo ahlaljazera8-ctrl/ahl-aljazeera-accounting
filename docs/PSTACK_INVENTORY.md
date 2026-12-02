@@ -436,3 +436,17 @@ Statuses above stay as they are. This file does not say the app is pstack-compli
 | `feature`      | The builder, `Accounts.projectContractRows`, and the node tests in `tests/project-export.test.js`. No screen, no CSV text, no Arabic chrome.                                                        |
 | `architect`    | Sketch `ec5b74b33e7eef2c64f95e0f121e495691b2cb8e7c36e10ef198a3839de1d266` plus the `sent` addendum `c1f662113df363a6bf616896eec39e4c69f975b4dd5e58b4d6b1810adecea4f2`, kept by the r6 final review. |
 | `opening-a-pr` | One draft pull request against `main`. It waits for Ameer. It does not merge and it does not deploy.                                                                                                |
+
+## Project export PR-2
+
+Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». `public/` changes, so the service worker is `aj-p0-v94`. `firestore.rules` is not edited. Nothing is deployed and `docs/backup/Code.gs` is not pasted. Do not merge. Do not deploy.
+
+`projectScreenFigures` returns the owner figures of one project page. `views.project` calls it. The page text is unchanged. The draft is [#127](https://github.com/ahlaljazera8-ctrl/ahl-aljazeera-accounting/pull/127). It waits for Ameer.
+
+| Skill                                        | This pull request                                                                                                                                                                                                              |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `principle-prove-it-works`                   | The browser check `owner project page text is unchanged by projectScreenFigures` hashes `#main` in three states. The hashes were recorded on the unchanged page. The refused income row kills a wrapper that skips `counts()`. |
+| `principle-test-behavior-not-implementation` | The check reads the page text and the five figures. It does not look up the helper by name.                                                                                                                                    |
+| `refactoring`                                | `projectScreenFigures` in `public/render.js`, used by the owner block of `views.project`. `views.home` and `views.projects` keep their own `ownerSpent` and `ownerDue` calls.                                                  |
+| `architect`                                  | Sketch r2, sha256 `dc0e94de924f36f67b6d2023c779ecdc65a0cc00a06bbc027b05dcb7f87b5aa2`.                                                                                                                                          |
+| `opening-a-pr`                               | One draft pull request against `main`, [#127](https://github.com/ahlaljazera8-ctrl/ahl-aljazeera-accounting/pull/127). It waits for Ameer. It does not merge and it does not deploy.                                           |
