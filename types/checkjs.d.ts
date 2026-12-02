@@ -1518,6 +1518,8 @@ interface AccountsViewApi {
       mark?: string;
     },
   ): string;
+  statusWord(row: FoldDoc, index: RowIndex | null): string;
+  methodWord(method: unknown): string;
 }
 
 interface PeopleRow {
@@ -1844,6 +1846,7 @@ interface ProjectExportRow {
   linkedId: string;
   custodyForemanId: string;
   custodyForeman: string;
+  agreementMethod: string;
 }
 
 interface ProjectExportPerson {
@@ -1897,6 +1900,9 @@ interface ProjectExport {
 
 interface ProjectExportApi {
   buildProjectExport(input: ProjectExportInput): ProjectExport | null;
+  projectExportToCSV(built: ProjectExport): string;
+  projectExportFilename(projectId: string, day: string): string;
+  STATUS_WORDS: Readonly<Record<StatusKey, string>>;
 }
 
 interface ProjectContractRow {

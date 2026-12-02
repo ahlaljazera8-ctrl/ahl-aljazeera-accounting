@@ -213,6 +213,7 @@
         linkedId: entry.isReversal ? '' : text(entry.subcontractId),
         custodyForemanId: custody.custodyForemanId,
         custodyForeman: custody.custodyForeman,
+        agreementMethod: '',
       });
     });
   }
@@ -255,6 +256,7 @@
         linkedId: linkedIdOf('contractTxn', doc),
         custodyForemanId: '',
         custodyForeman: '',
+        agreementMethod: '',
       }));
     }
     return rows;
@@ -296,6 +298,7 @@
         linkedId: '',
         custodyForemanId: '',
         custodyForeman: '',
+        agreementMethod: text(doc.method),
       }));
     }
     return rows;
@@ -332,6 +335,7 @@
         linkedId: '',
         custodyForemanId: '',
         custodyForeman: '',
+        agreementMethod: '',
       });
     });
   }
@@ -699,7 +703,7 @@
   function agreementOfApproval(approvalId, index) {
     if (!approvalId) return '';
     const approval = index.byId[approvalId];
-    if (approval && typeof approval.agreementId === 'string' && approval.agreementId) return approval.agreementId;
+    if (approval && typeof approval.agreementId === 'string') return approval.agreementId;
     const bodyId = approval && typeof approval.targetId === 'string' ? approval.targetId : '';
     const body = bodyId ? index.byId[bodyId] : undefined;
     return body && typeof body.agreementId === 'string' ? body.agreementId : '';
@@ -735,11 +739,7 @@
 
   /** @param {string} method @returns {string} */
   function methodWord(method) {
-    if (!method || !AccountsView || typeof AccountsView.agreementCardBody !== 'function') return '';
-    const html = AccountsView.agreementCardBody({ method }, { parties: [], projects: [], mark: '' });
-    const parts = html.split('<span>');
-    if (parts.length < 5) return '';
-    return parts[4].split('</span>')[0];
+    return AccountsView && typeof AccountsView.methodWord === 'function' ? AccountsView.methodWord(method) : '';
   }
 
   /**
@@ -957,5 +957,217 @@
     return 0;
   }
 
-  return { buildProjectExport };
+  const HEADER = [
+    'المصدر', 'الرقم', 'التاريخ', 'اسم المشروع', 'الطرف', 'العقد', 'النوع', 'الكمية', 'المبلغ', 'المبلغ بإشارته', 'أثر المستحق',
+    'يحسب في', 'البيان', 'قيد عكسي', 'رقم المعكوس', 'عكسه القيد', 'الحالة', 'أدخله', 'وقت إنشاء القيد', 'مربوط بالسطر', 'من عهدة',
+  ];
+  /** @type {Readonly<Record<ExportSource, string>>} */
+  const SOURCE_WORD = { entry: 'قيد', contractTxn: 'حركة مقاول', agreement: 'عقد', legacyContract: 'عقد قديم' };
+  /** @type {Readonly<Record<ExportBucket, string>>} */
+  const BUCKET_WORD = { received: 'المقبوض', spent: 'المصروف', none: 'لا يحسب' };
+  /** @type {Readonly<Record<string, string>>} */
+  const PURPOSE_WORD = {
+    laborQty: 'كمية عمل',
+    approveLabor: 'عمل معتمد',
+    payLabor: 'مدفوع للعمل',
+    refundLabor: 'المُرجَع من الدفعة نقداً',
+    advanceLabor: 'السلف المصروفة له',
+    returnAdvance: 'المُرجَع من السلف نقداً',
+    deduct: 'الخصومات ومرتجعات المواد',
+    approveDeduct: 'اعتماد خصم',
+    settle: 'تسوية سلفة',
+  };
+  /** §4c, frozen. Exported only so §7a-15 can assert it. @type {Readonly<Record<StatusKey, string>>} */
+  const STATUS_WORDS = {
+    approved: 'معتمد',
+    rejected: 'مرفوض',
+    reversed: 'معكوس',
+    pending: 'بانتظار الاعتماد',
+    unreviewed: 'غير مدقّق',
+    unsent: 'لم يُرسل',
+    sent: 'مُرسَل',
+    overRefund: 'المُرجَع أكبر من الدفعة',
+    overDeduct: 'الخصم أكبر من العمل المعتمد',
+    entryReversal: 'قيد عكسي',
+    entryReversed: 'معكوس',
+    revMarker: 'قيد عكسي',
+    rejMarker: 'رفض السطر',
+    revwMarker: 'تدقيق',
+    supNew: 'نسخة جديدة',
+    supReplaced: 'انحطت بداله نسخة جديدة',
+    preStart: 'قبل بداية حساب الكلفة',
+    dateServer: 'التاريخ يوم تسجيله بالسيرفر',
+    datePhone: 'التاريخ يوم إدخاله بالتلفون',
+  };
+  const STATUS_SEP = ' — ';
+  const DUE_FOR_CONTRACTORS = 'المستحق للمقاولين';
+  const DUE_OVER_ADVANCES = 'سلف زايدة على المقاولين';
+  const REVERSAL_NOTE = 'القيد العكسي يطلع سطرين يلغي واحد الثاني. حركة المقاول المعكوسة أو المرفوضة تطلع بصفر بالمبلغ بإشارته وصفر بأثر المستحق.';
+  const DIR_FOR = 'مستحق له';
+  const DIR_ON = 'مستحق عليه';
+
+  /**
+   * @param {readonly unknown[]} cells
+   * @returns {string}
+   */
+  function joinCells(cells) {
+    return cells.map(value => Ledger.csvCell(value)).join(',');
+  }
+
+  /**
+   * @param {number} due
+   * @returns {string}
+   */
+  function dueLabel(due) {
+    return due < 0 ? DUE_OVER_ADVANCES : DUE_FOR_CONTRACTORS;
+  }
+
+  /**
+   * @param {number} amount
+   * @returns {string}
+   */
+  function dirWord(amount) {
+    if (amount > 0) return DIR_FOR;
+    if (amount < 0) return DIR_ON;
+    return '';
+  }
+
+  /**
+   * @param {ProjectExportRow} row
+   * @returns {string}
+   */
+  function typeWord(row) {
+    if (row.source === 'entry') {
+      const info = Ledger.ENTRY_TYPES[row.typeKey];
+      return info && typeof info.label === 'string' && info.label ? info.label : row.typeKey;
+    }
+    if (row.source === 'contractTxn') {
+      return Object.prototype.hasOwnProperty.call(PURPOSE_WORD, row.typeKey) ? PURPOSE_WORD[row.typeKey] : row.typeKey;
+    }
+    if (row.source === 'agreement') {
+      const word = methodWord(row.agreementMethod);
+      if (word) return 'عقد عمل · ' + word;
+      return row.agreementMethod || row.typeKey;
+    }
+    if (row.source === 'legacyContract') return 'المتفق عليه';
+    return row.typeKey;
+  }
+
+  /**
+   * «مُرسَل» only on a plain entry. «لم يُرسل» stays on every source.
+   * @param {ProjectExportRow} row
+   * @returns {string}
+   */
+  function statusCell(row) {
+    /** @type {StatusKey[]} */
+    const keys = [];
+    for (const key of row.statusKeys) {
+      if (key === 'sent') {
+        const plainEntry = row.source === 'entry' && row.statusKeys.indexOf('entryReversal') < 0 && row.statusKeys.indexOf('entryReversed') < 0;
+        if (!plainEntry) continue;
+      }
+      keys.push(key);
+    }
+    return keys.map(key => STATUS_WORDS[key] || key).join(STATUS_SEP);
+  }
+
+  /**
+   * @param {ProjectExportRow} row
+   * @returns {string}
+   */
+  function rowLine(row) {
+    const source = Object.prototype.hasOwnProperty.call(SOURCE_WORD, row.source) ? SOURCE_WORD[row.source] : row.source;
+    const bucket = Object.prototype.hasOwnProperty.call(BUCKET_WORD, row.bucket) ? BUCKET_WORD[row.bucket] : row.bucket;
+    return joinCells([
+      source, row.id, row.date, row.projectName, row.person, row.contract, typeWord(row), row.qty, row.amount, row.signedAmount,
+      row.dueEffect, bucket, row.description, row.isReversal ? 'نعم' : 'لا', row.reversesId, row.reversedById, statusCell(row),
+      row.enteredBy, row.enteredAt, row.linkedId, row.custodyForeman,
+    ]);
+  }
+
+  /**
+   * @param {ProjectExportSummary} summary
+   * @returns {string[]}
+   */
+  function summaryLines(summary) {
+    const label = dueLabel(summary.due);
+    /** @type {string[]} */
+    const lines = [
+      joinCells(['الملخص', summary.projectName]),
+      joinCells(['المقبوض', summary.received]),
+      joinCells(['المصروف', summary.spent]),
+      joinCells([label, Math.abs(summary.due)]),
+      joinCells(['الكلفة الكلية', summary.totalCost]),
+      joinCells(['الربح', summary.profit]),
+      joinCells(['رفضها السيرفر وما داخلة بالملف', 'قيود: ' + summary.refusedEntries + ' · حركات مقاولين: ' + summary.refusedContractDocs]),
+      joinCells([REVERSAL_NOTE]),
+      '',
+      joinCells([
+        'الطرف', 'الرصيد المستحق', '', 'الرصيد بحساب كلفة المشروع', '', 'مجموع العمل المعتمد', 'مجموع المدفوع للعمل',
+        'السلف المصروفة له', 'المُرجَع من السلف نقداً', 'المُرجَع من الدفعة نقداً', 'الخصومات ومرتجعات المواد', 'سلف قائمة عليه',
+      ]),
+    ];
+    for (const person of summary.people) {
+      lines.push(joinCells([
+        person.name, person.net, dirWord(person.net), person.projectBasis, dirWord(person.projectBasis), person.approvedLabor,
+        person.payments, person.advancesPaid, person.cashReturned, person.refunds, person.deductions, person.openAdvances,
+      ]));
+    }
+    lines.push(joinCells([
+      'مجموع أرصدة الأشخاص', summary.peopleNetSum, dirWord(summary.peopleNetSum), summary.peopleBasisSum, dirWord(summary.peopleBasisSum),
+    ]));
+    if (summary.balanceDiff !== 0) {
+      lines.push(joinCells([
+        'الفرق بين الرصيدين', summary.balanceDiff, 'سببه عمل معتمد قبل بداية حساب الكلفة', 'بداية حساب الكلفة', summary.start == null ? '' : summary.start,
+      ]));
+    }
+    if (summary.foremen.length > 0) {
+      lines.push('');
+      lines.push(joinCells(['خلفات المشروع (رصيدهم لكل المشاريع)']));
+      lines.push(joinCells(['اسم الخلفة', 'المتبقي معه', 'مستحق للخلفة', 'منها بهالمشروع: صرف']));
+      for (const foreman of summary.foremen) {
+        const name = foreman.otherProject ? foreman.name + ' (خلفة مشروع ثاني)' : foreman.name;
+        lines.push(joinCells([name, foreman.remaining, foreman.owedToForeman, foreman.spentHere]));
+      }
+    }
+    lines.push('');
+    lines.push(joinCells(['قيمة العقد', summary.contractValue == null ? 'غير محددة' : summary.contractValue, 'للمعلومات فقط']));
+    lines.push(joinCells(['المقاولون', 'المتفق عليه', 'المدفوع', 'المتبقي', 'للمعلومات فقط']));
+    for (const card of summary.legacyCards) {
+      if (card.agreed === null) lines.push(joinCells([card.name, 'المبلغ غير متاح']));
+      else lines.push(joinCells([card.name, card.agreed, card.paid, card.remaining]));
+    }
+    lines.push('');
+    lines.push(joinCells([
+      'مطابقة الصفوف', 'مطابق', 'المقبوض', summary.checks.receivedRows, 'المصروف', summary.checks.spentRows, label, Math.abs(summary.checks.dueRows),
+    ]));
+    return lines;
+  }
+
+  /**
+   * ONE document, ONE csvDocument-style join (shape of public/ledger.js:1013-1015, which is not exported):
+   * '\uFEFF' + [HEADER.join(',')].concat(lines).join('\r\n') + '\r\n'. Every cell through Ledger.csvCell.
+   * lines = built.rows in built order, then '' (the one empty record that ends the rows range), then the §5b summary block.
+   * @param {ProjectExport} built
+   * @returns {string}
+   */
+  function projectExportToCSV(built) {
+    const lines = built.rows.map(rowLine);
+    lines.push('');
+    for (const line of summaryLines(built.summary)) lines.push(line);
+    return '\uFEFF' + [HEADER.join(',')].concat(lines).join('\r\n') + '\r\n';
+  }
+
+  /**
+   * ASCII only, same id cleaning as public/render.js:467.
+   * @param {string} projectId
+   * @param {string} day YYYY-MM-DD from today()
+   * @returns {string}
+   */
+  function projectExportFilename(projectId, day) {
+    const clean = String(projectId).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'project';
+    return 'aj-project-' + clean + '-' + day + '.csv';
+  }
+
+  return { buildProjectExport, projectExportToCSV, projectExportFilename, STATUS_WORDS };
 });

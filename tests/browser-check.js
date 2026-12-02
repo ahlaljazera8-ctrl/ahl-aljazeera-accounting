@@ -1624,6 +1624,20 @@ let chrome;
       if (fig.advance) list.push(txn('pr2-' + name + '-adv', 'advanceLabor', fig.advance, 'p-school'));
       return list;
     }
+    function stripExportChrome() {
+      const button = document.querySelector('#project-export');
+      const note = document.querySelector('#project-export-note');
+      const present = !!button;
+      if (button) button.remove();
+      if (note) note.remove();
+      return present;
+    }
+    function dueLabelText() {
+      const card = document.querySelector('#main .card');
+      const rows = card ? [...card.querySelectorAll('.kv')] : [];
+      const span = rows[3] && rows[3].querySelector('span');
+      return span ? String(span.textContent || '') : '';
+    }
     async function show(name, fig, withRefused) {
       const errors = {};
       if (withRefused) {
@@ -1641,10 +1655,16 @@ let chrome;
       await set(K.terms, {});
       await set(K.amendments, []);
       await set(K.entries, rowsFor(name, fig, withRefused));
+      state.deleteMsg = '';
       if (location.hash !== '#project/p-school') location.hash = '#project/p-school';
       render();
+      const exportButton = stripExportChrome();
       const main = document.querySelector('#main');
-      return { text: main ? main.innerText : '', figures: readFigures() };
+      const text = main ? main.innerText : '';
+      const figures = readFigures();
+      const dueLabel = dueLabelText();
+      render();
+      return { text: text, figures: figures, exportButton: exportButton, dueLabel: dueLabel };
     }
     let result = { error: 'not run', entryCount: snap.entries.length, wantStart: snap.start };
     try {
@@ -1653,7 +1673,7 @@ let chrome;
         const fig = spec.states[name];
         const bare = await show(name, fig, false);
         const full = await show(name, fig, true);
-        states.push({ name: name, text: full.text, figures: full.figures, bare: bare.figures });
+        states.push({ name: name, text: full.text, figures: full.figures, bare: bare.figures, dueLabel: full.dueLabel, exportButton: full.exportButton, bareButton: bare.exportButton });
       }
       result = { states: states, entryCount: snap.entries.length, wantStart: snap.start };
     } catch (err) {
@@ -1698,6 +1718,14 @@ let chrome;
     console.log('project screen figures restore ' + JSON.stringify({ restoredEntries: screenPack.restoredEntries, entryCount: screenPack.entryCount, restoredStart: screenPack.restoredStart, wantStart: screenPack.wantStart }));
   }
   if (screenOk) {
+    const s1 = screenPack.states.find(row => row.name === 'S1');
+    const s2 = screenPack.states.find(row => row.name === 'S2');
+    if (!(s1 && s2 && s1.dueLabel && s2.dueLabel && s1.dueLabel !== s2.dueLabel)) {
+      screenOk = false;
+      console.log('project screen due labels ' + JSON.stringify({ s1: s1 && s1.dueLabel, s2: s2 && s2.dueLabel }));
+    }
+  }
+  if (screenOk) {
     for (const row of screenPack.states) {
       const expect = projectScreenExpected(projectScreenSpec.states[row.name]);
       const hash = require('crypto').createHash('sha256').update(String(row.text), 'utf8').digest('hex');
@@ -1708,15 +1736,305 @@ let chrome;
       const bare = row.bare || {};
       const sameBare = ['received', 'spent', 'due', 'total', 'profit'].every(key => bare[key] === fig[key]);
       const branch = row.name === 'S1' ? expect.due > 0 && expect.profit >= 0 : row.name === 'S2' ? expect.due < 0 : expect.profit < 0;
-      const match = fig.n === 6 && fig.received === expect.received && fig.spent === expect.spent && fig.due === shownDue && fig.total === expect.total && fig.profit === expect.profit && fig.cls === cls && sameBare && branch && hash === projectScreenGolden[row.name];
+      const buttonThere = row.exportButton === true && row.bareButton === true;
+      const match = fig.n === 6 && fig.received === expect.received && fig.spent === expect.spent && fig.due === shownDue && fig.total === expect.total && fig.profit === expect.profit && fig.cls === cls && sameBare && branch && buttonThere && hash === projectScreenGolden[row.name];
       if (!match) {
         screenOk = false;
-        console.log('project screen figures mismatch ' + row.name + ' ' + JSON.stringify({ hash, expect, shownDue, cls, fig, bare, branch, sameBare }));
+        console.log('project screen figures mismatch ' + row.name + ' ' + JSON.stringify({ hash, expect, shownDue, cls, fig, bare, branch, sameBare, buttonThere, exportButton: row.exportButton, bareButton: row.bareButton }));
         console.log(row.text);
       }
     }
   }
   check('owner project page text is unchanged by projectScreenFigures', screenOk);
+  const exportPack = await ev(`(async () => {
+    const ids = ['pr3-in', 'pr3-ex', 'pr3-ref'];
+    const snap = {
+      entries: get(K.entries, []),
+      accountTxns: get(K.accountTxns, []),
+      parties: get(K.parties, []),
+      agreements: get(K.agreements, []),
+      syncErrors: get(K.syncErrors, {}) || {},
+      outbox: get(K.outbox, []),
+      finance: get(K.finance, {}) || {},
+      subcontracts: get(K.subcontracts, []),
+      terms: get(K.terms, {}) || {},
+      amendments: get(K.amendments, []),
+      foremen: get(K.foremen, []),
+      foremanMoves: get(K.foremanMoves, []),
+      users: get(K.users, []),
+      start: Accounts.CONTRACTOR_COST_START,
+    };
+    function readCard() {
+      const card = document.querySelector('#main .card');
+      const rows = card ? [...card.querySelectorAll('.kv')] : [];
+      const num = el => {
+        const raw = String(el.innerText || '').replace(/\\u2212/g, '-');
+        const m = raw.match(/-?\\d[\\d,]*/);
+        return m ? Number(m[0].replace(/,/g, '')) : null;
+      };
+      const span = rows[3] && rows[3].querySelector('span');
+      return {
+        received: rows[1] ? num(rows[1]) : null,
+        spent: rows[2] ? num(rows[2]) : null,
+        due: rows[3] ? num(rows[3]) : null,
+        total: rows[4] ? num(rows[4]) : null,
+        profit: rows[5] ? num(rows[5]) : null,
+        dueLabel: span ? String(span.textContent || '') : '',
+      };
+    }
+    function parseCsv(text) {
+      const records = [];
+      let row = [];
+      let cell = '';
+      let quoted = false;
+      const feff = String.fromCharCode(0xFEFF);
+      const body = text.charAt(0) === feff ? text.slice(1) : text;
+      for (let i = 0; i < body.length; i++) {
+        const ch = body[i];
+        if (quoted) {
+          if (ch === '"') {
+            if (body[i + 1] === '"') { cell += '"'; i += 1; }
+            else quoted = false;
+          } else cell += ch;
+        } else if (ch === '"') quoted = true;
+        else if (ch === ',') { row.push(cell); cell = ''; }
+        else if (ch === '\\r' && body[i + 1] === '\\n') {
+          row.push(cell); cell = ''; records.push(row); row = []; i += 1;
+        } else cell += ch;
+      }
+      return records;
+    }
+    let result = { error: 'not run' };
+    const origShare = navigator.share;
+    const origCan = navigator.canShare;
+    try {
+      Accounts.CONTRACTOR_COST_START = '2026-11-27';
+      const errors = Object.assign({}, snap.syncErrors);
+      errors['pr3-ref'] = 'refused';
+      const entries = snap.entries.concat([
+        { id: 'pr3-in', projectId: 'p-school', direction: 'income', entryType: 'clientPayment', amount: 250000, currency: 'IQD', entryDate: '2026-12-01', description: 'pr3 income', partyName: 'Client', isReversal: false, createdAtDevice: 10, createdAtServer: 10, createdBy: 'u-ameer', createdByName: 'Owner', deviceId: 'pr3' },
+        { id: 'pr3-ex', projectId: 'p-school', direction: 'expense', entryType: 'materials', amount: 40000, currency: 'IQD', entryDate: '2026-12-01', description: 'pr3 expense', partyName: 'Shop', isReversal: false, createdAtDevice: 11, createdAtServer: 11, createdBy: 'u-ameer', createdByName: 'Owner', deviceId: 'pr3' },
+        { id: 'pr3-ref', projectId: 'p-school', direction: 'income', entryType: 'clientPayment', amount: 999999, currency: 'IQD', entryDate: '2026-12-01', description: 'pr3 refused', partyName: 'Client', isReversal: false, createdAtDevice: 12, createdAtServer: 12, createdBy: 'u-ameer', createdByName: 'Owner', deviceId: 'pr3' },
+      ]);
+      await set(K.parties, snap.parties.concat([{ id: 'party-pr3', name: 'Diyaa' }]));
+      await set(K.agreements, snap.agreements.concat([{ id: 'ag-pr3', partyId: 'party-pr3', projectId: 'p-school', method: 'daily', description: '', dayRate: 15000, currency: 'IQD' }]));
+      await set(K.accountTxns, (snap.accountTxns || []).concat([
+        { id: 'pr3-qty', purpose: 'laborQty', amount: 0, qty: 2, projectId: 'p-school', partyId: 'party-pr3', agreementId: 'ag-pr3', txnDate: '2026-12-01', ledger: 'labor', currency: 'IQD' },
+        { id: 'pr3-appr', purpose: 'approveLabor', kind: 'appr', targetId: 'pr3-qty', amount: 100000, projectId: 'p-school', partyId: 'party-pr3', agreementId: 'ag-pr3', txnDate: '2026-12-01', ledger: 'labor', currency: 'IQD' },
+        { id: 'pr3-pay', purpose: 'payLabor', amount: 5000000, projectId: 'p-school', partyId: 'party-pr3', agreementId: 'ag-pr3', txnDate: '2026-12-01', ledger: 'labor', currency: 'IQD' },
+      ]));
+      await set(K.syncErrors, errors);
+      await set(K.entries, entries);
+      if (location.hash !== '#project/p-school') location.hash = '#project/p-school';
+      render();
+      const card = readCard();
+      let calls = 0;
+      let file = null;
+      navigator.canShare = () => true;
+      navigator.share = payload => {
+        calls += 1;
+        file = payload && payload.files && payload.files[0];
+        return Promise.resolve();
+      };
+      const button = document.querySelector('#project-export');
+      if (button) button.click();
+      await new Promise(r => setTimeout(r, 50));
+      const bytes = file ? new Uint8Array(await file.arrayBuffer()) : new Uint8Array();
+      const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
+      const feff = String.fromCharCode(0xFEFF);
+      const records = text ? parseCsv(text) : [];
+      const emptyAt = records.findIndex((record, index) => index > 0 && record.length === 1 && record[0] === '');
+      const rows = emptyAt < 0 ? [] : records.slice(1, emptyAt);
+      const summary = emptyAt < 0 ? [] : records.slice(emptyAt + 1);
+      const home = Ledger.toCSV(Ledger.countedEntries(get(K.entries, []), get(K.syncErrors, {}) || {}), get(K.projects, []));
+      result = {
+        error: '',
+        calls,
+        files: file ? 1 : 0,
+        name: file ? file.name : '',
+        oneBom: text.indexOf(feff) === 0 && text.lastIndexOf(feff) === 0,
+        card,
+        summary: {
+          received: summary[1] ? summary[1][1] : '',
+          spent: summary[2] ? summary[2][1] : '',
+          due: summary[3] ? summary[3][1] : '',
+          dueLabel: summary[3] ? summary[3][0] : '',
+          total: summary[4] ? summary[4][1] : '',
+          profit: summary[5] ? summary[5][1] : '',
+        },
+        check: summary.length ? summary[summary.length - 1] : [],
+        payInRows: rows.some(record => record[1] === 'pr3-pay'),
+        homeHasPay: home.indexOf('pr3-pay') >= 0,
+        seedInRows: rows.some(record => record[1] === 'seed-1'),
+        button: !!button,
+      };
+    } catch (err) {
+      result = { error: String(err && (err.stack || err.message) || err) };
+    } finally {
+      navigator.share = origShare;
+      navigator.canShare = origCan;
+      try {
+        Accounts.CONTRACTOR_COST_START = snap.start;
+        await set(K.entries, snap.entries);
+        await set(K.accountTxns, snap.accountTxns);
+        await set(K.parties, snap.parties);
+        await set(K.agreements, snap.agreements);
+        await set(K.syncErrors, snap.syncErrors);
+        await set(K.outbox, snap.outbox);
+        await set(K.finance, snap.finance);
+        await set(K.subcontracts, snap.subcontracts);
+        await set(K.terms, snap.terms);
+        await set(K.amendments, snap.amendments);
+        await set(K.foremen, snap.foremen);
+        await set(K.foremanMoves, snap.foremanMoves);
+        await set(K.users, snap.users);
+        await new Promise((resolve, reject) => {
+          const q = indexedDB.open('aj-p0');
+          q.onerror = () => reject(q.error || new Error('idb'));
+          q.onsuccess = () => {
+            const d = q.result;
+            const tx = d.transaction('entries', 'readwrite');
+            ids.forEach(id => tx.objectStore('entries').delete(id));
+            tx.oncomplete = () => { d.close(); resolve(1); };
+            tx.onerror = () => reject(tx.error);
+          };
+        });
+        render();
+      } catch (err) {
+        result.restoreError = String(err && (err.stack || err.message) || err);
+      }
+    }
+    return result;
+  })()`);
+  const exportCard = exportPack && exportPack.card ? exportPack.card : {};
+  const exportSummary = exportPack && exportPack.summary ? exportPack.summary : {};
+  const exportCheck = exportPack && exportPack.check ? exportPack.check : [];
+  const exportSame = String(exportSummary.received) === String(exportCard.received) && String(exportSummary.spent) === String(exportCard.spent) && String(exportSummary.due) === String(exportCard.due) && String(exportSummary.total) === String(exportCard.total) && String(exportSummary.profit) === String(exportCard.profit) && exportSummary.dueLabel === exportCard.dueLabel && String(exportCheck[3]) === String(exportCard.received) && String(exportCheck[5]) === String(exportCard.spent) && String(exportCheck[6]) === String(exportCard.dueLabel) && String(exportCheck[7]) === String(exportCard.due);
+  if (!(exportPack && exportPack.calls === 1 && exportPack.files === 1 && /^aj-project-p-school-\d{4}-\d{2}-\d{2}\.csv$/.test(exportPack.name) && exportPack.oneBom && exportSame && exportPack.payInRows && exportPack.homeHasPay === false && exportPack.seedInRows && !exportPack.error && !exportPack.restoreError)) {
+    console.log('project export golden ' + JSON.stringify(exportPack));
+  }
+  check('project export: one file, summary and check line equal the card', !!(exportPack && exportPack.calls === 1 && exportPack.files === 1 && /^aj-project-p-school-\d{4}-\d{2}-\d{2}\.csv$/.test(exportPack.name) && exportPack.oneBom && exportSame && exportPack.payInRows && exportPack.homeHasPay === false && exportPack.seedInRows && !exportPack.error && !exportPack.restoreError));
+  await go(BASE + 'index.html?role=site#project/p-school', { offline: true });
+  await sleep(500);
+  const siteHidden = await ev(`!document.querySelector('#project-export') && !document.querySelector('#project-export-note')`);
+  await go(BASE + 'index.html?role=owner#project/p-school', { offline: true });
+  await sleep(500);
+  const inactive = await ev(`(async () => {
+    const users = get(K.users, []);
+    const next = users.map(u => u && u.uid === 'u-ameer' ? Object.assign({}, u, { active: false }) : u);
+    await set(K.users, next);
+    render();
+    const hidden = !document.querySelector('#project-export');
+    await set(K.users, users);
+    render();
+    return { hidden, back: !!document.querySelector('#project-export') };
+  })()`);
+  if (!(siteHidden === true && inactive && inactive.hidden === true && inactive.back === true)) console.log('project export hidden ' + JSON.stringify({ siteHidden, inactive }));
+  check('project export button hidden for site user and inactive owner', siteHidden === true && !!(inactive && inactive.hidden === true && inactive.back === true));
+  const fallback = await ev(`(async () => {
+    const origUrl = URL.createObjectURL;
+    const origClick = HTMLAnchorElement.prototype.click;
+    const origCan = navigator.canShare;
+    const origShare = navigator.share;
+    let downloads = 0;
+    const names = [];
+    URL.createObjectURL = function () { downloads += 1; return origUrl.apply(this, arguments); };
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download) names.push(String(this.download));
+      return origClick.apply(this, arguments);
+    };
+    navigator.canShare = () => false;
+    try {
+      const button = document.querySelector('#project-export');
+      if (button) button.click();
+      await new Promise(r => setTimeout(r, 40));
+      const note = document.querySelector('#project-export-note');
+      return {
+        downloads,
+        names,
+        textOk: !!(note && note.textContent === FALLBACK_ONE),
+        className: note ? note.className : '',
+        warn: !!document.querySelector('.warnbox'),
+        button: !!button,
+      };
+    } finally {
+      URL.createObjectURL = origUrl;
+      HTMLAnchorElement.prototype.click = origClick;
+      navigator.canShare = origCan;
+      navigator.share = origShare;
+    }
+  })()`);
+  if (!(fallback && fallback.downloads === 1 && fallback.names.length === 1 && fallback.textOk && fallback.className === 'note' && fallback.warn === false)) console.log('project export fallback ' + JSON.stringify(fallback));
+  check('share failure downloads one file and shows the grey fallback note', !!(fallback && fallback.downloads === 1 && fallback.names.length === 1 && fallback.textOk && fallback.className === 'note' && fallback.warn === false));
+  const mismatch = await ev(`(async () => {
+    function readCard() {
+      const card = document.querySelector('#main .card');
+      const rows = card ? [...card.querySelectorAll('.kv')] : [];
+      const num = el => {
+        const raw = String(el.innerText || '').replace(/\\u2212/g, '-');
+        const m = raw.match(/-?\\d[\\d,]*/);
+        return m ? Number(m[0].replace(/,/g, '')) : null;
+      };
+      return [1, 2, 3, 4, 5].map(i => rows[i] ? num(rows[i]) : null);
+    }
+    const orig = projectScreenFigures;
+    const origUrl = URL.createObjectURL;
+    const origCan = navigator.canShare;
+    const origShare = navigator.share;
+    let calls = 0;
+    let downloads = 0;
+    URL.createObjectURL = function () { downloads += 1; return origUrl.apply(this, arguments); };
+    navigator.canShare = () => true;
+    navigator.share = () => { calls += 1; return Promise.resolve(); };
+    const before = readCard();
+    const hashBefore = location.hash;
+    projectScreenFigures = function (id) {
+      const fig = orig(id);
+      return { received: fig.received + 1, spent: fig.spent, due: fig.due, total: fig.total, profit: fig.profit };
+    };
+    let during = { calls: 0, downloads: 0, textOk: false, className: '', hash: false };
+    try {
+      const button = document.querySelector('#project-export');
+      if (button) button.click();
+      await new Promise(r => setTimeout(r, 40));
+      const note = document.querySelector('#project-export-note');
+      during = {
+        calls,
+        downloads,
+        textOk: !!(note && note.textContent === EXPORT_MISMATCH_NOTE),
+        className: note ? note.className : '',
+        hash: location.hash === hashBefore,
+      };
+    } finally {
+      projectScreenFigures = orig;
+      URL.createObjectURL = origUrl;
+      navigator.canShare = origCan;
+      navigator.share = origShare;
+      render();
+    }
+    return Object.assign(during, { same: JSON.stringify(before) === JSON.stringify(readCard()) });
+  })()`);
+  if (!(mismatch && mismatch.calls === 0 && mismatch.downloads === 0 && mismatch.textOk && mismatch.className === 'note' && mismatch.same && mismatch.hash)) console.log('project export mismatch ' + JSON.stringify(mismatch));
+  check('mismatch saves nothing and shows the mismatch note', !!(mismatch && mismatch.calls === 0 && mismatch.downloads === 0 && mismatch.textOk && mismatch.className === 'note' && mismatch.same && mismatch.hash));
+  const exportCleared = await ev(`(async () => {
+    const origCan = navigator.canShare;
+    navigator.canShare = () => false;
+    try {
+      const button = document.querySelector('#project-export');
+      if (button) button.click();
+      await new Promise(r => setTimeout(r, 40));
+      const shown = !!document.querySelector('#project-export-note');
+      location.hash = '#projects';
+      dispatchEvent(new HashChangeEvent('hashchange'));
+      location.hash = '#project/p-school';
+      dispatchEvent(new HashChangeEvent('hashchange'));
+      return { shown, gone: !document.querySelector('#project-export-note') };
+    } finally {
+      navigator.canShare = origCan;
+    }
+  })()`);
+  if (!(exportCleared && exportCleared.shown && exportCleared.gone)) console.log('project export note cleared ' + JSON.stringify(exportCleared));
+  check('the export note is cleared after leaving the project page', !!(exportCleared && exportCleared.shown && exportCleared.gone));
   await ev(`Accounts.CONTRACTOR_COST_START = '2026-10-01'; location.hash = '#project/p-school'; dispatchEvent(new HashChangeEvent('hashchange')); 1`);
   await sleep(250);
   const datedProject = await ev(`(document.querySelector('#main') && document.querySelector('#main').innerText) || ''`);

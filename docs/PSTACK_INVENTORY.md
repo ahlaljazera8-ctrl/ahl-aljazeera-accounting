@@ -450,3 +450,17 @@ Statuses above stay as they are. This file does not say the app is pstack-compli
 | `refactoring`                                | `projectScreenFigures` in `public/render.js`, used by the owner block of `views.project`. `views.home` and `views.projects` keep their own `ownerSpent` and `ownerDue` calls.                                                  |
 | `architect`                                  | Sketch r2, sha256 `dc0e94de924f36f67b6d2023c779ecdc65a0cc00a06bbc027b05dcb7f87b5aa2`.                                                                                                                                          |
 | `opening-a-pr`                               | One draft pull request against `main`, [#127](https://github.com/ahlaljazera8-ctrl/ahl-aljazeera-accounting/pull/127). It waits for Ameer. It does not merge and it does not deploy.                                           |
+
+## Project export PR-3
+
+Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». `public/` changes, so the service worker is `aj-p0-v95`. `firestore.rules` is not edited. Nothing is deployed and `docs/backup/Code.gs` is not pasted. Do not merge. Do not deploy.
+
+`projectExportToCSV` writes one option-B CSV for the open project. The button is on the project page for an active owner. The draft is [#128](https://github.com/ahlaljazera8-ctrl/ahl-aljazeera-accounting/pull/128). It waits for Ameer.
+
+| Skill                                        | This pull request                                                                                                                                                                    |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `feature`                                    | `projectExportToCSV`, `projectExportFilename`, the key-to-word map, the project-page button, the grey note, and the click handler. `Ledger.toCSV` is unchanged.                      |
+| `principle-prove-it-works`                   | The node tests compare the CSV with the built rows and the summary. The browser checks compare the file with the project card, including a refused row and a Diyaa-like payment.     |
+| `principle-test-behavior-not-implementation` | The browser checks find `#project-export` by id, read the card numbers, and stub the share. They do not look up the serialiser by name.                                              |
+| `architect`                                  | Sketch r2, sha256 `007c74d2fc2b7df43b8adad54a2ef1796b1021e81c50795ba03260bec6e1a775`.                                                                                                |
+| `opening-a-pr`                               | One draft pull request against `main`, [#128](https://github.com/ahlaljazera8-ctrl/ahl-aljazeera-accounting/pull/128). It waits for Ameer. It does not merge and it does not deploy. |
