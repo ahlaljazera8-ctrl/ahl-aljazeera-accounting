@@ -406,6 +406,15 @@
   };
 
   /**
+   * CARD_METHOD word for an agreement method, '' when unknown.
+   * @param {unknown} method
+   * @returns {string}
+   */
+  function methodWord(method) {
+    return typeof method === 'string' && Object.prototype.hasOwnProperty.call(CARD_METHOD, method) ? CARD_METHOD[method] : '';
+  }
+
+  /**
    * @param {readonly ({ id?: string, name?: string } | null | undefined)[] | null | undefined} list
    * @param {unknown} id
    */
@@ -438,7 +447,7 @@
     const source = row || {};
     const bag = ctx || {};
     const method = typeof source.method === 'string' ? source.method : '';
-    const label = CARD_METHOD[method] || '';
+    const label = methodWord(method);
     const mark = typeof bag.mark === 'string' ? bag.mark : '';
     let html =
       '<div class="kv"><span>المقاول</span><b>' + esc(nameOf(bag.parties, source.partyId)) + '</b></div>' +
@@ -980,6 +989,8 @@
     accountHtml,
     listHtml,
     agreementCardBody,
+    statusWord,
+    methodWord,
     statementFor,
     commitDoc,
     partyErrors,

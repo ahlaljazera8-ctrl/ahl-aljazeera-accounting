@@ -129,6 +129,14 @@ The `#csv` handler is `public/render.js` line 1104. `Ledger.toCSV` is `public/le
 
 Tests: `tests/ledger.test.js` (owner only, BOM, formula guard, party name). The custody export on «العُهد» is a second path and does not change this file.
 
+## CSV export of one project (`#project/<id>`)
+
+The button is `public/render.js` line 836 (`#project-export`). It is painted only when `Ledger.canExportCSV` is true. The grey note is the same block (`#project-export-note`, class `note`). The two note strings are lines 49 and 50. Leaving the project page clears the note (line 1566). The click handler is line 1810. It passes `projectScreenFigures` and saves nothing when the file numbers differ from the screen.
+
+`projectExportToCSV` is `public/project-export.js` line 1154. `projectExportFilename` is line 1167. `AccountsView.statusWord` is `public/accounts-view.js` line 251. `AccountsView.methodWord` is line 413. `SHELL_FILES` in `public/session.js` line 360 includes `project-export.js`.
+
+Tests: `tests/project-export.test.js` lines 829, 864, 955, 1002, 1027, 1066, 1085, and 1108. `tests/browser-check.js` lines 1915, 1932, 1967, 2016, and 2035.
+
 ## Not a screen
 
 `public/appcheck.js` `initAppCheck` is line 38. `public/firebase-config.js` has no screen. `public/dom-safe.js` `escapeHtml` is line 14 and `projectButton` is line 64.

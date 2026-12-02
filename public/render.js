@@ -31,6 +31,7 @@ const L = window.Ledger, POLICY = L.DEFAULT_POLICY;
  *   projectList: string,
  *   confirm: null | { id: string, action: string, step?: number, typed?: string, name?: string },
  *   deleteMsg: string,
+ *   projectExportNote: string,
  *   subName: string,
  *   subAmount: string,
  *   subWork: string,
@@ -44,7 +45,9 @@ const L = window.Ledger, POLICY = L.DEFAULT_POLICY;
  *   projectId?: string,
  * }} ScreenState
  */
-const state = /** @type {ScreenState} */ ({ type: 'materials', amount: 0, amountDraft: '', desc: '', party: '', subcontractId: '', foremanId: '', fmGone: '', fmCarry: false, entrySeen: false, dropForeman: false, formId: uuid(), backStack: [], listProject: '', listShown: 0, formMsg: '', formMsgKind: '', pendingPhoto: null, receiptPill: '', receiptNote: '', receiptDetailNote: '', receiptViewId: '', receiptViewUrl: '', receiptViewFail: false, personMsg: '', projectList: 'open', confirm: null, deleteMsg: '', subName: '', subAmount: '', subWork: '', subMsg: '', subFormId: '', amDate: '', amAmount: '', amNote: '', amMsg: '', amFormId: '' });
+const state = /** @type {ScreenState} */ ({ type: 'materials', amount: 0, amountDraft: '', desc: '', party: '', subcontractId: '', foremanId: '', fmGone: '', fmCarry: false, entrySeen: false, dropForeman: false, formId: uuid(), backStack: [], listProject: '', listShown: 0, formMsg: '', formMsgKind: '', pendingPhoto: null, receiptPill: '', receiptNote: '', receiptDetailNote: '', receiptViewId: '', receiptViewUrl: '', receiptViewFail: false, personMsg: '', projectList: 'open', confirm: null, deleteMsg: '', projectExportNote: '', subName: '', subAmount: '', subWork: '', subMsg: '', subFormId: '', amDate: '', amAmount: '', amNote: '', amMsg: '', amFormId: '' });
+const EXPORT_MISMATCH_NOTE = 'ما انحفظ الملف: أرقام الملف ما طابقت أرقام الشاشة.';
+const FALLBACK_ONE = 'ما انفتحت المشاركة، فانحفظ الملف بالتنزيلات.';
 const ENTRY_GONE_MSG = 'هذا المشروع لم يعد موجوداً. لم يُحفظ القيد، اختر مشروعاً ثم احفظ.';
 const ENTRY_ARCHIVED_MSG = 'هذا المشروع مؤرشف. اختر مشروعاً مفتوحاً ثم احفظ.';
 const ENTRY_UNASSIGNED_MSG = 'مشروع غير مسند';
@@ -829,7 +832,9 @@ const views = {
     const manage = L.can(u, 'manageProject')
       ? `<section class="project-manage" id="project-manage"><button type="button" class="btn ghost" id="manage-project">إدارة المشروع</button>${deleteNote}</section>`
       : '';
-    return `<div class="card">${card}</div>${subs}<div class="card"><h2>آخر القيود</h2>${es.slice().reverse().slice(0, 8).map(e => entryRow(e, u, es)).join('')}</div>
+    const exportNote = state.projectExportNote ? '<div class="note" id="project-export-note">' + esc(state.projectExportNote) + '</div>' : '';
+    const exportBlock = L.canExportCSV(u) ? '<button type="button" class="btn ghost" id="project-export">تصدير نسخة csv</button>' + exportNote : '';
+    return `<div class="card">${card}</div>${exportBlock}${subs}<div class="card"><h2>آخر القيود</h2>${es.slice().reverse().slice(0, 8).map(e => entryRow(e, u, es)).join('')}</div>
       <a class="btn ghost" id="all-entries" href="${allHref}">عرض جميع القيود</a>
       <a class="btn" href="${window.DomSafe ? DomSafe.projectHref('entry', p.id) : '#projects'}">+ قيد لهذا المشروع</a>${manage}`;
   },
@@ -1558,6 +1563,7 @@ function renderScreen() {
   }
   if (state.confirm && (state.confirm.action === 'manage' || state.confirm.action === 'delete' || state.confirm.action === 'archive') && v !== 'project') state.confirm = null;
   if (v !== 'project') state.deleteMsg = '';
+  if (v !== 'project') state.projectExportNote = '';
   if (v !== 'subnew') state.subMsg = '';
   if (v !== 'amend') state.amMsg = '';
   $('#role').value = u.role;
@@ -1801,6 +1807,39 @@ document.addEventListener('click', ev => {
     const rows = L.countedEntries(get(K.entries, []), get(K.syncErrors, {}) || {});
     const blob = new Blob([L.toCSV(rows, get(K.projects, []))], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'aj-ledger-' + today() + '.csv'; a.click();
+  } else if (b.id === 'project-export') {
+    if (!L.canExportCSV(u)) return;
+    const id = location.hash.slice(1).split('/')[1] || '';
+    const { entries } = data();
+    const p = get(K.projects, []).find(/** @param {any} x */ x => x && x.id === id);
+    const es = entries.filter(/** @param {any} e */ e => e.projectId === id);
+    const PE = window.ProjectExport;
+    const built = PE ? PE.buildProjectExport({
+      user: u,
+      projectId: id,
+      projects: get(K.projects, []),
+      entries,
+      accountTxns: get(K.accountTxns, []),
+      syncErrors: get(K.syncErrors, {}) || {},
+      start: /** @type {string} */ (Accounts.CONTRACTOR_COST_START),
+      agreements: get(K.agreements, []),
+      parties: get(K.parties, []),
+      foremen: get(K.foremen, []),
+      foremanMoves: get(K.foremanMoves, []),
+      outbox: get(K.outbox, []),
+      contractValue: p ? shownContract(id, p) : null,
+      legacyCards: subcontractsOf(id).map(/** @param {any} sub */ sub => {
+        const fig = subFigures(sub, counts(es));
+        return { id: String(sub.id), name: String(sub.name || ''), agreed: fig ? fig.agreed : null, paid: fig ? fig.paid : null, remaining: fig ? fig.remaining : null };
+      }),
+      screen: projectScreenFigures(id),
+    }) : null;
+    if (!PE || !built || !built.summary.checks.ok) { state.projectExportNote = EXPORT_MISMATCH_NOTE; render(); return; }
+    saveCsvFiles([{ csv: PE.projectExportToCSV(built), filename: PE.projectExportFilename(id, today()) }])
+      .then(result => {
+        state.projectExportNote = result === 'downloaded' ? FALLBACK_ONE : '';
+        if (location.hash === '#project/' + id) render();
+      });
   } else if (b.dataset.list) {
     if (!L.can(u, 'owner')) return;
     state.projectList = b.dataset.list === 'archived' ? 'archived' : 'open';

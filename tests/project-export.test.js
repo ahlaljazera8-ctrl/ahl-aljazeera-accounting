@@ -15,7 +15,7 @@ const KEYS = new Set([
 const ROW_FIELDS = [
   'source', 'id', 'date', 'dateSource', 'projectId', 'projectName', 'person', 'contract', 'contractLink', 'typeKey',
   'qty', 'amount', 'signedAmount', 'dueEffect', 'bucket', 'description', 'isReversal', 'reversesId', 'reversedById',
-  'statusKeys', 'enteredBy', 'enteredAt', 'linkedId', 'custodyForemanId', 'custodyForeman',
+  'statusKeys', 'enteredBy', 'enteredAt', 'linkedId', 'custodyForemanId', 'custodyForeman', 'agreementMethod',
 ];
 
 /**
@@ -563,4 +563,552 @@ test('foremen: other-project foreman with custody spending here is listed', () =
   const twin = netted.summary.foremen.find(item => item.foremanId === 'f9');
   assert.ok(twin);
   assert.equal(twin.spentHere, 0);
+});
+const fs = require('fs');
+const path = require('path');
+const AccountsView = require('../public/accounts-view.js');
+
+const HEADER = [
+  'المصدر', 'الرقم', 'التاريخ', 'اسم المشروع', 'الطرف', 'العقد', 'النوع', 'الكمية', 'المبلغ', 'المبلغ بإشارته', 'أثر المستحق',
+  'يحسب في', 'البيان', 'قيد عكسي', 'رقم المعكوس', 'عكسه القيد', 'الحالة', 'أدخله', 'وقت إنشاء القيد', 'مربوط بالسطر', 'من عهدة',
+];
+const SOURCE_WORD = { entry: 'قيد', contractTxn: 'حركة مقاول', agreement: 'عقد', legacyContract: 'عقد قديم' };
+const BUCKET_WORD = { received: 'المقبوض', spent: 'المصروف', none: 'لا يحسب' };
+const PURPOSE_WORD = {
+  laborQty: 'كمية عمل',
+  approveLabor: 'عمل معتمد',
+  payLabor: 'مدفوع للعمل',
+  refundLabor: 'المُرجَع من الدفعة نقداً',
+  advanceLabor: 'السلف المصروفة له',
+  returnAdvance: 'المُرجَع من السلف نقداً',
+  deduct: 'الخصومات ومرتجعات المواد',
+  approveDeduct: 'اعتماد خصم',
+  settle: 'تسوية سلفة',
+};
+const STATUS_TABLE = {
+  approved: 'معتمد',
+  rejected: 'مرفوض',
+  reversed: 'معكوس',
+  pending: 'بانتظار الاعتماد',
+  unreviewed: 'غير مدقّق',
+  unsent: 'لم يُرسل',
+  sent: 'مُرسَل',
+  overRefund: 'المُرجَع أكبر من الدفعة',
+  overDeduct: 'الخصم أكبر من العمل المعتمد',
+  entryReversal: 'قيد عكسي',
+  entryReversed: 'معكوس',
+  revMarker: 'قيد عكسي',
+  rejMarker: 'رفض السطر',
+  revwMarker: 'تدقيق',
+  supNew: 'نسخة جديدة',
+  supReplaced: 'انحطت بداله نسخة جديدة',
+  preStart: 'قبل بداية حساب الكلفة',
+  dateServer: 'التاريخ يوم تسجيله بالسيرفر',
+  datePhone: 'التاريخ يوم إدخاله بالتلفون',
+};
+const FIGURE_KEY = {
+  approveLabor: 'approvedLabor',
+  payLabor: 'payments',
+  refundLabor: 'paymentRefund',
+  advanceLabor: 'advancesPaid',
+  returnAdvance: 'cashReturned',
+  deduct: 'deduct',
+  settle: 'settle',
+};
+
+/**
+ * @param {string} csv
+ * @returns {string[][]}
+ */
+function parseCsv(csv) {
+  const records = [];
+  /** @type {string[]} */
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < csv.length; i++) {
+    const ch = csv[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (csv[i + 1] === '"') { cell += '"'; i += 1; }
+        else quoted = false;
+      } else cell += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\r' && csv[i + 1] === '\n') {
+      row.push(cell);
+      cell = '';
+      records.push(row);
+      row = [];
+      i += 1;
+    } else cell += ch;
+  }
+  return records;
+}
+
+/**
+ * @param {string} csv
+ * @returns {{ header: string[], rows: string[][], summary: string[][] }}
+ */
+function splitDocument(csv) {
+  const records = parseCsv(csv.charCodeAt(0) === 0xFEFF ? csv.slice(1) : csv);
+  const emptyAt = records.findIndex((record, index) => index > 0 && record.length === 1 && record[0] === '');
+  return { header: records[0] || [], rows: records.slice(1, emptyAt), summary: records.slice(emptyAt + 1) };
+}
+
+/**
+ * @param {number} amount
+ * @returns {string}
+ */
+function dirWord(amount) {
+  if (amount > 0) return 'مستحق له';
+  if (amount < 0) return 'مستحق عليه';
+  return '';
+}
+
+/**
+ * @param {number} due
+ * @returns {string}
+ */
+function dueWord(due) {
+  return due < 0 ? 'سلف زايدة على المقاولين' : 'المستحق للمقاولين';
+}
+
+/**
+ * @param {ProjectExportRow} row
+ * @returns {string}
+ */
+function typeWord(row) {
+  if (row.source === 'entry') {
+    const info = Ledger.ENTRY_TYPES[row.typeKey];
+    return info && typeof info.label === 'string' && info.label ? info.label : row.typeKey;
+  }
+  if (row.source === 'contractTxn') return Object.prototype.hasOwnProperty.call(PURPOSE_WORD, row.typeKey) ? PURPOSE_WORD[row.typeKey] : row.typeKey;
+  if (row.source === 'agreement') {
+    const word = AccountsView.methodWord(row.agreementMethod);
+    if (word) return 'عقد عمل · ' + word;
+    return row.agreementMethod || row.typeKey;
+  }
+  if (row.source === 'legacyContract') return 'المتفق عليه';
+  return row.typeKey;
+}
+
+/**
+ * @param {ProjectExportRow} row
+ * @returns {string}
+ */
+function statusText(row) {
+  /** @type {string[]} */
+  const words = [];
+  for (const key of row.statusKeys) {
+    if (key === 'sent') {
+      const plain = row.source === 'entry' && row.statusKeys.indexOf('entryReversal') < 0 && row.statusKeys.indexOf('entryReversed') < 0;
+      if (!plain) continue;
+    }
+    words.push(ProjectExport.STATUS_WORDS[key]);
+  }
+  return words.join(' — ');
+}
+
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
+function plain(value) {
+  return value == null ? '' : String(value);
+}
+
+/**
+ * @param {ProjectExportRow} row
+ * @returns {string[]}
+ */
+function rowCells(row) {
+  const source = Object.prototype.hasOwnProperty.call(SOURCE_WORD, row.source) ? SOURCE_WORD[row.source] : row.source;
+  const bucket = Object.prototype.hasOwnProperty.call(BUCKET_WORD, row.bucket) ? BUCKET_WORD[row.bucket] : row.bucket;
+  return [
+    source, row.id, row.date, row.projectName, row.person, row.contract, typeWord(row), plain(row.qty), plain(row.amount),
+    String(row.signedAmount), String(row.dueEffect), bucket, row.description, row.isReversal ? 'نعم' : 'لا', row.reversesId,
+    row.reversedById, statusText(row), row.enteredBy, row.enteredAt, row.linkedId, row.custodyForeman,
+  ];
+}
+
+/**
+ * @param {ProjectExportSummary} summary
+ * @returns {string[][]}
+ */
+function summaryRecords(summary) {
+  const label = dueWord(summary.due);
+  /** @type {string[][]} */
+  const records = [
+    ['الملخص', summary.projectName],
+    ['المقبوض', String(summary.received)],
+    ['المصروف', String(summary.spent)],
+    [label, String(Math.abs(summary.due))],
+    ['الكلفة الكلية', String(summary.totalCost)],
+    ['الربح', String(summary.profit)],
+    ['رفضها السيرفر وما داخلة بالملف', 'قيود: ' + summary.refusedEntries + ' · حركات مقاولين: ' + summary.refusedContractDocs],
+    ['القيد العكسي يطلع سطرين يلغي واحد الثاني. حركة المقاول المعكوسة أو المرفوضة تطلع بصفر بالمبلغ بإشارته وصفر بأثر المستحق.'],
+    [''],
+    ['الطرف', 'الرصيد المستحق', '', 'الرصيد بحساب كلفة المشروع', '', 'مجموع العمل المعتمد', 'مجموع المدفوع للعمل', 'السلف المصروفة له', 'المُرجَع من السلف نقداً', 'المُرجَع من الدفعة نقداً', 'الخصومات ومرتجعات المواد', 'سلف قائمة عليه'],
+  ];
+  for (const person of summary.people) {
+    records.push([
+      person.name, String(person.net), dirWord(person.net), String(person.projectBasis), dirWord(person.projectBasis),
+      String(person.approvedLabor), String(person.payments), String(person.advancesPaid), String(person.cashReturned),
+      String(person.refunds), String(person.deductions), String(person.openAdvances),
+    ]);
+  }
+  records.push(['مجموع أرصدة الأشخاص', String(summary.peopleNetSum), dirWord(summary.peopleNetSum), String(summary.peopleBasisSum), dirWord(summary.peopleBasisSum)]);
+  if (summary.balanceDiff !== 0) {
+    records.push(['الفرق بين الرصيدين', String(summary.balanceDiff), 'سببه عمل معتمد قبل بداية حساب الكلفة', 'بداية حساب الكلفة', summary.start == null ? '' : String(summary.start)]);
+  }
+  if (summary.foremen.length > 0) {
+    records.push(['']);
+    records.push(['خلفات المشروع (رصيدهم لكل المشاريع)']);
+    records.push(['اسم الخلفة', 'المتبقي معه', 'مستحق للخلفة', 'منها بهالمشروع: صرف']);
+    for (const foreman of summary.foremen) {
+      const name = foreman.otherProject ? foreman.name + ' (خلفة مشروع ثاني)' : foreman.name;
+      records.push([name, String(foreman.remaining), String(foreman.owedToForeman), String(foreman.spentHere)]);
+    }
+  }
+  records.push(['']);
+  records.push(['قيمة العقد', summary.contractValue == null ? 'غير محددة' : String(summary.contractValue), 'للمعلومات فقط']);
+  records.push(['المقاولون', 'المتفق عليه', 'المدفوع', 'المتبقي', 'للمعلومات فقط']);
+  for (const card of summary.legacyCards) {
+    if (card.agreed === null) records.push([card.name, 'المبلغ غير متاح']);
+    else records.push([card.name, plain(card.agreed), plain(card.paid), plain(card.remaining)]);
+  }
+  records.push(['']);
+  records.push(['مطابقة الصفوف', 'مطابق', 'المقبوض', String(summary.checks.receivedRows), 'المصروف', String(summary.checks.spentRows), label, String(Math.abs(summary.checks.dueRows))]);
+  return records;
+}
+
+/**
+ * @param {ProjectExport} built
+ */
+function assertSummary(built) {
+  const csv = ProjectExport.projectExportToCSV(built);
+  const doc = splitDocument(csv);
+  assert.deepEqual(doc.summary, summaryRecords(built.summary));
+}
+
+/**
+ * @param {Partial<ProjectExportInput>} [extra]
+ * @returns {ProjectExportInput}
+ */
+function mixedInput(extra) {
+  return goldenInput(Object.assign({
+    entries: [
+      entry({ id: 'e1', amount: 10 }),
+      entry({ id: 'cust', amount: 3000, foremanId: 'f1' }),
+      entry({ id: 'cust2', amount: 4000, foremanId: 'f2' }),
+      entry({ id: 'ref1', amount: 1 }),
+      entry({ id: 'ref2', amount: 1 }),
+    ],
+    accountTxns: [
+      txn({ id: 'qty', purpose: 'laborQty', agreementId: 'ag1' }),
+      txn({ id: 'apprEarly', purpose: 'approveLabor', kind: 'appr', targetId: 'qty', amount: 200, txnDate: '2026-11-20', agreementId: 'ag1' }),
+      txn({ id: 'qty2', purpose: 'laborQty', agreementId: 'ag1' }),
+      txn({ id: 'appr', purpose: 'approveLabor', kind: 'appr', targetId: 'qty2', amount: 10, txnDate: '2026-11-28', agreementId: 'ag1' }),
+      txn({ id: 'pay', purpose: 'payLabor', amount: 100 }),
+      txn({ id: 'payRefused', purpose: 'payLabor', amount: 5 }),
+    ],
+    agreements: [{ id: 'ag1', projectId: 'p1', partyId: 'partyA', method: 'lump', description: 'North wall', lumpAmount: 1 }],
+    foremen: [
+      { id: 'f1', name: 'Sami', projectId: 'p1' },
+      { id: 'f2', name: 'Nabil', projectId: 'p2' },
+    ],
+    foremanMoves: [{ id: 'mv1', foremanId: 'f1', kind: 'advance', amount: 10000 }],
+    syncErrors: { ref1: 'refused', ref2: 'refused', payRefused: 'refused' },
+    outbox: [],
+    legacyCards: [{ id: 'card1', name: 'Old gate', agreed: 40000, paid: 2000, remaining: 38000 }],
+    contractValue: null,
+  }, extra));
+}
+
+test('CSV text: one BOM at index 0, CRLF only, formula guard, ASCII filename', () => {
+  const input = goldenInput({
+    entries: [
+      entry({ id: 'eq', description: '=SUM(A1)', amount: 1 }),
+      entry({ id: 'qq', description: 'say "hi", there', amount: 2 }),
+    ],
+    accountTxns: [],
+    agreements: [],
+    foremanMoves: [],
+    syncErrors: {},
+    outbox: [],
+    legacyCards: [],
+  });
+  const csv = ProjectExport.projectExportToCSV(build(input));
+  assert.equal(csv.indexOf('\uFEFF'), 0);
+  assert.equal(csv.lastIndexOf('\uFEFF'), 0);
+  assert.equal(csv.slice(1).includes('\uFEFF'), false);
+  const stripped = csv.replace(/\r\n/g, '');
+  assert.equal(stripped.includes('\n'), false);
+  assert.equal(stripped.includes('\r'), false);
+  assert.equal(csv.endsWith('\r\n'), true);
+  assert.equal(csv.includes("'=SUM(A1)"), true);
+  const quoted = splitDocument(csv).rows.find(row => row[1] === 'qq');
+  assert.ok(quoted);
+  assert.equal(quoted[12], 'say "hi", there');
+  const day = '2026-12-02';
+  const messy = 'p/school ok';
+  const cleaned = String(messy).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'project';
+  assert.equal(ProjectExport.projectExportFilename(messy, day), 'aj-project-' + cleaned + '-' + day + '.csv');
+  assert.match(ProjectExport.projectExportFilename('p-school', day), /^aj-project-[A-Za-z0-9_-]+-\d{4}-\d{2}-\d{2}\.csv$/);
+  assert.equal(ProjectExport.projectExportFilename('@@@', day), 'aj-project-project-' + day + '.csv');
+  const longId = 'a'.repeat(80);
+  assert.equal(ProjectExport.projectExportFilename(longId, day), 'aj-project-' + 'a'.repeat(64) + '-' + day + '.csv');
+});
+
+test('layout: rows range, block order, refused line, no diff line at 0, newline in a description', () => {
+  const golden = build(goldenInput());
+  const goldenDoc = splitDocument(ProjectExport.projectExportToCSV(golden));
+  assert.deepEqual(goldenDoc.header, HEADER);
+  assert.equal(goldenDoc.rows.length, golden.rows.length);
+  golden.rows.forEach((row, index) => assert.deepEqual(goldenDoc.rows[index], rowCells(row), row.id));
+  assertSummary(golden);
+
+  const mixed = build(mixedInput());
+  const person = mixed.summary.people.find(item => item.partyId === 'partyA');
+  assert.ok(person);
+  assert.notEqual(dirWord(person.net), dirWord(person.projectBasis));
+  const foreman = mixed.summary.foremen.find(item => item.remaining !== item.owedToForeman);
+  assert.ok(foreman);
+  const other = mixed.summary.foremen.find(item => item.otherProject);
+  assert.ok(other);
+  const card = mixed.summary.legacyCards[0];
+  assert.ok(card);
+  assert.notEqual(card.agreed, card.paid);
+  assert.equal(mixed.summary.contractValue, null);
+  assert.notEqual(mixed.summary.refusedEntries, mixed.summary.refusedContractDocs);
+  assert.ok(mixed.summary.due < 0);
+  assertSummary(mixed);
+  const mixedSummary = summaryRecords(mixed.summary);
+  const dueLine = mixedSummary.find(record => record[0] === dueWord(mixed.summary.due));
+  assert.ok(dueLine);
+  assert.equal(dueLine[1], String(Math.abs(mixed.summary.due)));
+  const check = mixedSummary[mixedSummary.length - 1];
+  assert.equal(check[6], dueWord(mixed.summary.due));
+  assert.equal(check[7], String(Math.abs(mixed.summary.checks.dueRows)));
+
+  const flat = build(mixedInput({
+    accountTxns: [
+      txn({ id: 'qty2', purpose: 'laborQty', agreementId: 'ag1' }),
+      txn({ id: 'appr', purpose: 'approveLabor', kind: 'appr', targetId: 'qty2', amount: 10, txnDate: '2026-11-28', agreementId: 'ag1' }),
+      txn({ id: 'pay', purpose: 'payLabor', amount: 100 }),
+    ],
+    syncErrors: {},
+  }));
+  assert.equal(flat.summary.balanceDiff, 0);
+  assert.equal(ProjectExport.projectExportToCSV(flat).includes('الفرق بين الرصيدين'), false);
+  assertSummary(flat);
+
+  const noForemen = build(mixedInput({
+    entries: [entry({ id: 'e1', amount: 10 })],
+    foremen: [],
+    foremanMoves: [],
+  }));
+  assert.equal(noForemen.summary.foremen.length, 0);
+  assert.equal(ProjectExport.projectExportToCSV(noForemen).includes('خلفات المشروع (رصيدهم لكل المشاريع)'), false);
+  assertSummary(noForemen);
+
+  const newline = build(goldenInput({
+    entries: [entry({ id: 'nl', description: 'a\r\nb', amount: 1 })],
+    accountTxns: [],
+    agreements: [],
+    foremanMoves: [],
+    syncErrors: {},
+    outbox: [],
+    legacyCards: [],
+  }));
+  const nlDoc = splitDocument(ProjectExport.projectExportToCSV(newline));
+  assert.equal(nlDoc.rows.length, newline.rows.length);
+  assert.equal(nlDoc.rows[0][12], 'a\r\nb');
+
+  const shuffled = mixedInput();
+  shuffled.entries = shuffled.entries.slice().reverse();
+  shuffled.accountTxns = shuffled.accountTxns.slice().reverse();
+  shuffled.agreements = shuffled.agreements.slice().reverse();
+  shuffled.parties = shuffled.parties.slice().reverse();
+  shuffled.foremen = shuffled.foremen.slice().reverse();
+  shuffled.foremanMoves = shuffled.foremanMoves.slice().reverse();
+  shuffled.projects = shuffled.projects.slice().reverse();
+  shuffled.legacyCards = shuffled.legacyCards.slice().reverse();
+  assert.equal(ProjectExport.projectExportToCSV(build(shuffled)), ProjectExport.projectExportToCSV(mixed));
+
+  const barePeople = build(goldenInput({
+    entries: [entry({ id: 'e1', amount: 1 })],
+    accountTxns: [],
+    agreements: [],
+    parties: [],
+    foremen: [],
+    foremanMoves: [],
+    syncErrors: {},
+    outbox: [],
+    legacyCards: [],
+  }));
+  assert.equal(barePeople.summary.people.length, 0);
+  assertSummary(barePeople);
+});
+
+test('key → word: base words equal statusWord, every key has its approved word', () => {
+  /** @type {any} */ (globalThis).Accounts = Accounts;
+  const input = goldenInput();
+  input.accountTxns = input.accountTxns.concat([txn({
+    id: 'apprServer',
+    purpose: 'approveLabor',
+    kind: 'appr',
+    targetId: 'qtyA',
+    amount: 1,
+    agreementId: 'ag1',
+    txnDate: undefined,
+    createdAtServer: Date.parse('2026-11-28T09:00:00Z'),
+  })]);
+  const built = build(input);
+  const index = Accounts.rowIndex(input.accountTxns, input.syncErrors);
+  const baseKeys = ['approved', 'rejected', 'reversed'];
+  for (const row of built.rows.filter(item => item.source === 'contractTxn')) {
+    const doc = input.accountTxns.find(item => item.id === row.id);
+    assert.ok(doc, row.id);
+    const fromView = AccountsView.statusWord(doc, index);
+    const baseKey = row.statusKeys.find(key => baseKeys.indexOf(key) >= 0);
+    const printed = baseKey ? ProjectExport.STATUS_WORDS[baseKey] : '';
+    assert.equal(printed, fromView, row.id);
+  }
+  assert.deepEqual(ProjectExport.STATUS_WORDS, STATUS_TABLE);
+  const order = ['preStart', 'dateServer', 'datePhone'];
+  for (const row of built.rows) {
+    const words = statusText(row) ? statusText(row).split(' — ') : [];
+    const cell = splitDocument(ProjectExport.projectExportToCSV(built)).rows.find(record => record[1] === row.id);
+    assert.ok(cell, row.id);
+    const printed = cell[16] ? cell[16].split(' — ') : [];
+    assert.deepEqual(printed, words, row.id);
+    for (const word of printed) assert.equal(Object.values(STATUS_TABLE).indexOf(word) >= 0, true, word);
+    const pre = printed.indexOf(STATUS_TABLE.preStart);
+    const dated = printed.findIndex(word => word === STATUS_TABLE.dateServer || word === STATUS_TABLE.datePhone);
+    if (pre >= 0 && dated >= 0) assert.ok(pre < dated, row.id);
+    for (const key of order) {
+      if (row.statusKeys.indexOf(/** @type {StatusKey} */ (key)) < 0) continue;
+      const at = printed.indexOf(STATUS_TABLE[/** @type {StatusKey} */ (key)]);
+      assert.ok(at >= 0, row.id + ' ' + key);
+    }
+  }
+  const serverRow = built.rows.find(row => row.id === 'apprServer');
+  assert.ok(serverRow);
+  assert.ok(serverRow.statusKeys.indexOf('preStart') >= 0 && serverRow.statusKeys.indexOf('dateServer') >= 0);
+});
+
+test('«مُرسَل» only on plain entries; «لم يُرسل» on every source', () => {
+  const sent = build(goldenInput());
+  const sentDoc = splitDocument(ProjectExport.projectExportToCSV(sent));
+  const cell = id => {
+    const found = sentDoc.rows.find(row => row[1] === id);
+    assert.ok(found, id);
+    return found[16];
+  };
+  assert.equal(cell('inc1').includes('مُرسَل'), true);
+  assert.equal(cell('exp2').includes('مُرسَل'), false);
+  assert.equal(cell('erev').includes('مُرسَل'), false);
+  for (const row of sent.rows) {
+    if (row.source === 'entry' && row.statusKeys.indexOf('entryReversal') < 0 && row.statusKeys.indexOf('entryReversed') < 0 && row.statusKeys.indexOf('sent') >= 0) continue;
+    assert.equal(cell(row.id).includes('مُرسَل'), false, row.id);
+  }
+  const unsent = build(goldenInput({ outbox: ['unsentE', 'payA', 'ag1'] }));
+  const unsentDoc = splitDocument(ProjectExport.projectExportToCSV(unsent));
+  for (const id of ['unsentE', 'payA', 'ag1']) {
+    const found = unsentDoc.rows.find(row => row[1] === id);
+    assert.ok(found, id);
+    assert.equal(found[16].includes('لم يُرسل'), true, id);
+    assert.equal(found[16].includes('مُرسَل'), false, id);
+  }
+});
+
+test('method words: all four methods, no HTML scrape', () => {
+  for (const method of ['lump', 'unit', 'daily', 'milestone']) {
+    const word = AccountsView.methodWord(method);
+    assert.notEqual(word, '');
+    const html = AccountsView.agreementCardBody({ method }, { parties: [], projects: [], mark: '' });
+    assert.equal(html.includes('<span>' + word + '</span>'), true);
+    const built = build(goldenInput({
+      entries: [],
+      accountTxns: [],
+      agreements: [{ id: 'agM', projectId: 'p1', partyId: 'partyA', method, description: '' }],
+      parties: [{ id: 'partyA', name: 'Diyaa' }],
+      foremanMoves: [],
+      syncErrors: {},
+      outbox: [],
+      legacyCards: [],
+    }));
+    const row = rowBy(built.rows, 'agM');
+    assert.equal(row.contract, 'Diyaa · ' + word);
+    assert.equal(row.agreementMethod, method);
+    const doc = splitDocument(ProjectExport.projectExportToCSV(built));
+    assert.equal(doc.rows[0][6], 'عقد عمل · ' + word);
+  }
+  assert.equal(AccountsView.methodWord('x'), '');
+  assert.equal(AccountsView.methodWord('toString'), '');
+  assert.equal(AccountsView.methodWord(undefined), '');
+  const unknown = build(goldenInput({
+    entries: [],
+    accountTxns: [],
+    agreements: [{ id: 'agX', projectId: 'p1', partyId: 'partyA', method: 'x', description: '' }],
+    foremanMoves: [],
+    syncErrors: {},
+    outbox: [],
+    legacyCards: [],
+  }));
+  const raw = splitDocument(ProjectExport.projectExportToCSV(unknown)).rows.find(row => row[1] === 'agX');
+  assert.ok(raw);
+  assert.equal(raw[6], 'x');
+});
+
+test('agreementOfApproval: an empty agreementId on the approval wins, as in accounts-correct.js:328', () => {
+  const built = build(goldenInput({
+    entries: [],
+    accountTxns: [
+      txn({ id: 'qtyX', purpose: 'laborQty', agreementId: 'agX' }),
+      txn({ id: 'appr_x', purpose: 'approveLabor', kind: 'appr', targetId: 'qtyX', amount: 1000, agreementId: '' }),
+      txn({ id: 'dedX', purpose: 'deduct', targetId: 'appr_x', amount: 100, txnDate: '2026-11-30' }),
+    ],
+    agreements: [{ id: 'agX', projectId: 'p1', partyId: 'partyA', method: 'lump', description: 'agX name', lumpAmount: 1 }],
+    foremanMoves: [],
+    syncErrors: {},
+    outbox: [],
+    legacyCards: [],
+  }));
+  assert.equal(rowBy(built.rows, 'appr_x').contract, '');
+  assert.equal(rowBy(built.rows, 'dedX').contract, '');
+  assert.equal(rowBy(built.rows, 'qtyX').contract, 'agX name');
+});
+
+test('labels read from the app are the app\'s labels', () => {
+  const lines = Accounts.statementLines([]).lines;
+  /** @type {Record<string, string>} */
+  const byKey = {};
+  for (const line of lines) byKey[line.key] = line.label;
+  const built = build(goldenInput());
+  const doc = splitDocument(ProjectExport.projectExportToCSV(built));
+  for (const row of built.rows) {
+    const cells = doc.rows.find(record => record[1] === row.id);
+    assert.ok(cells, row.id);
+    if (row.source === 'entry') assert.equal(cells[6], Ledger.ENTRY_TYPES[row.typeKey].label, row.id);
+    const figure = FIGURE_KEY[/** @type {keyof typeof FIGURE_KEY} */ (row.typeKey)];
+    if (row.source === 'contractTxn' && figure) assert.equal(cells[6], byKey[figure], row.id);
+  }
+  const header = doc.summary.find(record => record[0] === 'الطرف');
+  assert.ok(header);
+  assert.equal(header[11], byKey.openAdvances);
+  for (const key of ['approvedLabor', 'payments', 'paymentRefund', 'advancesPaid', 'cashReturned', 'deduct', 'settle', 'openAdvances']) {
+    assert.equal(typeof byKey[key], 'string');
+    assert.notEqual(byKey[key], '');
+  }
+});
+
+test('project-export.js survives logout cache cleanup', () => {
+  const root = path.join(__dirname, '..');
+  const session = fs.readFileSync(path.join(root, 'public/session.js'), 'utf8');
+  const sw = fs.readFileSync(path.join(root, 'public/sw.js'), 'utf8');
+  assert.equal(session.includes("'project-export.js':1"), true);
+  assert.equal(sw.includes("'./project-export.js'"), true);
 });
