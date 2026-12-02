@@ -216,6 +216,8 @@
     doc.createdBy = input.createdBy;
     doc.deviceId = input.deviceId;
     doc.createdAtServer = null;
+    // Phone only. Sync.toRemote drops it (sync.js:75-81, 124).
+    doc.createdAtDevice = Date.now();
     if (typeof input.createdByName === 'string' && input.createdByName) doc.createdByName = input.createdByName;
   }
 

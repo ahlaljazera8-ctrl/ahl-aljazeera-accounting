@@ -1112,3 +1112,113 @@ test('project-export.js survives logout cache cleanup', () => {
   assert.equal(session.includes("'project-export.js':1"), true);
   assert.equal(sw.includes("'./project-export.js'"), true);
 });
+
+const PHONE_MS = Date.parse('2026-11-20T09:00:00.000Z');
+const SERVER_MS = Date.parse('2026-11-28T09:00:00.000Z');
+
+function undatedContractRows(extra) {
+  const specs = [
+    { id: 'rev_new', kind: 'rev', purpose: 'payLabor', reversesId: 'payX', amount: 10, marker: 'revMarker' },
+    { id: 'rej_new', kind: 'rej', targetId: 'qtyX', marker: 'rejMarker' },
+    { id: 'revw_new', kind: 'revw', purpose: 'payLabor', targetId: 'payX', marker: 'revwMarker' },
+    { id: 'appr_new', kind: 'appr', purpose: 'approveDeduct', targetId: 'dedX', marker: 'approved' },
+  ];
+  return specs.map(spec => {
+    /** @type {Record<string, unknown>} */
+    const fields = {
+      id: spec.id,
+      kind: spec.kind,
+      txnDate: null,
+      createdAtServer: null,
+    };
+    if (spec.purpose) fields.purpose = spec.purpose;
+    if (spec.reversesId) fields.reversesId = spec.reversesId;
+    if (spec.amount != null) fields.amount = spec.amount;
+    if (spec.targetId) fields.targetId = spec.targetId;
+    return { spec, doc: txn(Object.assign(fields, extra || {})) };
+  });
+}
+
+/**
+ * @param {FoldDoc[]} rows
+ * @param {string[]} [outbox]
+ */
+function exportUndated(rows, outbox) {
+  return build(goldenInput({
+    entries: [],
+    accountTxns: rows,
+    agreements: [],
+    foremanMoves: [],
+    syncErrors: {},
+    outbox: outbox || rows.map(row => row.id),
+    legacyCards: [],
+  }));
+}
+
+test('an unsent new contract row without its own date is dated from the phone, an old one stays empty', () => {
+  const phoneDay = Ledger.baghdadStamp(PHONE_MS).slice(0, 10);
+  const oldItems = undatedContractRows();
+  const phoneItems = undatedContractRows({ createdAtDevice: PHONE_MS });
+  const oldBuilt = exportUndated(oldItems.map(item => item.doc));
+  const phoneBuilt = exportUndated(phoneItems.map(item => item.doc));
+  for (const item of phoneItems) {
+    const fresh = rowBy(oldBuilt.rows, item.spec.id);
+    const stamped = rowBy(phoneBuilt.rows, item.spec.id);
+    assert.equal(fresh.dateSource, 'none', item.spec.id);
+    assert.equal(stamped.date, phoneDay, item.spec.id);
+    assert.equal(stamped.dateSource, 'phone', item.spec.id);
+    assert.deepEqual(stamped.statusKeys, [item.spec.marker, 'unsent', 'datePhone'], item.spec.id);
+    assert.equal(fresh.statusKeys[fresh.statusKeys.length - 1], 'unsent', item.spec.id);
+    assert.equal(fresh.statusKeys.includes('datePhone'), false, item.spec.id);
+    assert.equal(stamped.dueEffect, fresh.dueEffect, item.spec.id);
+  }
+});
+
+test('the CSV prints the phone word for that row, and column S carries the phone time', () => {
+  const words = ProjectExport.STATUS_WORDS;
+  const sep = ' — ';
+  const phoneDay = Ledger.baghdadStamp(PHONE_MS).slice(0, 10);
+  const phoneAt = Ledger.baghdadStamp(PHONE_MS);
+  const serverDay = Ledger.baghdadStamp(SERVER_MS).slice(0, 10);
+  const serverAt = Ledger.baghdadStamp(SERVER_MS);
+  /** @type {Record<string, string>} */
+  const markerWord = {
+    rev_new: words.revMarker,
+    rej_new: words.rejMarker,
+    revw_new: words.revwMarker,
+    appr_new: words.approved,
+  };
+  const phoneBuilt = exportUndated(undatedContractRows({ createdAtDevice: PHONE_MS }).map(item => item.doc));
+  const oldBuilt = exportUndated(undatedContractRows().map(item => item.doc));
+  const pulledBuilt = exportUndated(
+    undatedContractRows({ createdAtServer: SERVER_MS }).map(item => item.doc),
+    [],
+  );
+  const phoneDoc = splitDocument(ProjectExport.projectExportToCSV(phoneBuilt));
+  const oldDoc = splitDocument(ProjectExport.projectExportToCSV(oldBuilt));
+  const pulledDoc = splitDocument(ProjectExport.projectExportToCSV(pulledBuilt));
+  assert.equal(phoneDoc.header[18], HEADER[18]);
+  /**
+   * @param {{ rows: string[][] }} doc
+   * @param {string} id
+   */
+  function cell(doc, id) {
+    const found = doc.rows.find(record => record[1] === id);
+    assert.ok(found, id);
+    return found;
+  }
+  for (const id of ['rev_new', 'rej_new', 'revw_new', 'appr_new']) {
+    const phoneRow = cell(phoneDoc, id);
+    assert.equal(phoneRow[2], phoneDay, id);
+    assert.equal(phoneRow[18], phoneAt, id);
+    assert.equal(phoneRow[16], markerWord[id] + sep + words.unsent + sep + words.datePhone, id);
+    const oldRow = cell(oldDoc, id);
+    assert.equal(oldRow[2], '', id);
+    assert.equal(oldRow[18], '', id);
+    assert.equal(oldRow[16], markerWord[id] + sep + words.unsent, id);
+    const serverRow = cell(pulledDoc, id);
+    assert.equal(serverRow[2], serverDay, id);
+    assert.equal(serverRow[18], serverAt, id);
+    assert.equal(serverRow[16].includes(words.datePhone), false, id);
+  }
+});

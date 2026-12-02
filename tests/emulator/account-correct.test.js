@@ -120,7 +120,8 @@ function wire(built) {
   /** @type {Record<string, unknown>} */
   const out = {};
   for (const key of Object.keys(built)) {
-    if (key === 'docType' || key === 'effect' || key === 'createdAtServer') continue;
+    // Phone only; Sync.toRemote drops it.
+    if (key === 'docType' || key === 'effect' || key === 'createdAtServer' || key === 'createdAtDevice') continue;
     const value = built[key];
     if (value == null) continue;
     out[key] = value;
