@@ -1527,6 +1527,196 @@ let chrome;
   console.log('entry tap ' + JSON.stringify({ entryBox, tapped }));
   check('entry tab is a 44px target and shows the new entry screen', entryBox && entryBox.tab === 'entry' && entryBox.w >= 44 && entryBox.h >= 44 && tapped && tapped.hash === '#entry' && tapped.on === 'entry' && tapped.bg === green && tapped.homeBg !== green);
   check('the loaded page ships CONTRACTOR_COST_START 2026-11-27', shippedStart === '2026-11-27');
+  // Owner project page, three fixed states. The sha256 is #main innerText with the refused rows present.
+  // Hex literals are the base behaviour on ce737658, captured twice before projectScreenFigures existed.
+  const projectScreenSpec = {
+    start: '2026-11-27',
+    contract: 60000000,
+    otherIncome: 111111,
+    otherExpense: 222222,
+    refusedIncome: 5000000,
+    refusedExpense: 7000000,
+    states: {
+      S1: { income: 1000000, expense: 200000, approve: 400000, pay: 100000, advance: 0 },
+      S2: { income: 1000000, expense: 200000, approve: 100000, pay: 0, advance: 500000 },
+      S3: { income: 100000, expense: 400000, approve: 200000, pay: 0, advance: 0 },
+    },
+  };
+  const projectScreenGolden = {
+    S1: '7f238d1c7270f5f8f91c8b10a7bb3e9be5cf660c5bf2f3dbaf057e7ccb1decbb',
+    S2: '711f405077b8f111b92d3bdaefb3cb0d11a9ebce5196b971518b9b4b8e40fc4d',
+    S3: 'd3912d616b563ed081577eb5eb85f25ae5663d934b7446e73349e0aaca44cf4a',
+  };
+  const projectScreenExpected = fig => {
+    const received = fig.income;
+    const spent = fig.expense + fig.pay + fig.advance;
+    const due = fig.approve - fig.pay - fig.advance;
+    const total = spent + due;
+    return { received, spent, due, total, profit: received - total };
+  };
+  const screenPack = await ev(`(async () => {
+    const spec = ${JSON.stringify(projectScreenSpec)};
+    const ids = [];
+    const snap = {
+      entries: get(K.entries, []),
+      accountTxns: get(K.accountTxns, []),
+      parties: get(K.parties, []),
+      agreements: get(K.agreements, []),
+      syncErrors: get(K.syncErrors, {}) || {},
+      outbox: get(K.outbox, []),
+      finance: get(K.finance, {}),
+      subcontracts: get(K.subcontracts, []),
+      terms: get(K.terms, {}),
+      amendments: get(K.amendments, []),
+      start: Accounts.CONTRACTOR_COST_START,
+    };
+    function entry(id, projectId, entryType, amount, description, stamp) {
+      ids.push(id);
+      return {
+        id: id, projectId: projectId, direction: entryType === 'clientPayment' ? 'income' : 'expense',
+        entryType: entryType, amount: amount, currency: 'IQD', entryDate: '2026-11-15', description: description,
+        partyName: '', isReversal: false, createdAtDevice: stamp, createdAtServer: stamp,
+        createdBy: 'u-ameer', createdByName: 'Owner', deviceId: 'pr2',
+      };
+    }
+    function txn(id, purpose, amount, projectId) {
+      return {
+        id: id, purpose: purpose, amount: amount, projectId: projectId, partyId: 'party-pr2',
+        agreementId: 'ag-pr2', txnDate: '2026-12-01', ledger: 'labor', currency: 'IQD',
+      };
+    }
+    function readFigures() {
+      const card = document.querySelector('#main .card');
+      const rows = card ? [...card.querySelectorAll('.kv')] : [];
+      const num = el => {
+        const raw = String(el.innerText || '').replace(/\\u2212/g, '-');
+        const m = raw.match(/-?\\d[\\d,]*/);
+        return m ? Number(m[0].replace(/,/g, '')) : null;
+      };
+      const profitEl = rows[5] && rows[5].querySelector('.ok, .bad');
+      return {
+        n: rows.length,
+        received: rows[1] ? num(rows[1]) : null,
+        spent: rows[2] ? num(rows[2]) : null,
+        due: rows[3] ? num(rows[3]) : null,
+        total: rows[4] ? num(rows[4]) : null,
+        profit: rows[5] ? num(rows[5]) : null,
+        cls: profitEl ? (profitEl.classList.contains('bad') ? 'bad' : 'ok') : '',
+      };
+    }
+    function rowsFor(name, fig, withRefused) {
+      const list = [
+        entry('pr2-' + name + '-other-in', 'p-road', 'clientPayment', spec.otherIncome, 'other income', 1),
+        entry('pr2-' + name + '-other-ex', 'p-road', 'materials', spec.otherExpense, 'other expense', 2),
+        entry('pr2-' + name + '-in', 'p-school', 'clientPayment', fig.income, 'counted income', 3),
+        entry('pr2-' + name + '-ex', 'p-school', 'materials', fig.expense, 'counted expense', 4),
+      ];
+      if (withRefused) {
+        list.push(entry('pr2-' + name + '-ref-in', 'p-school', 'clientPayment', spec.refusedIncome, 'refused income', 5));
+        list.push(entry('pr2-' + name + '-ref-ex', 'p-school', 'materials', spec.refusedExpense, 'refused expense', 6));
+      }
+      return list;
+    }
+    function txnsFor(name, fig) {
+      const list = [];
+      if (fig.approve) list.push(txn('pr2-' + name + '-appr', 'approveLabor', fig.approve, 'p-school'));
+      if (fig.pay) list.push(txn('pr2-' + name + '-pay', 'payLabor', fig.pay, 'p-school'));
+      if (fig.advance) list.push(txn('pr2-' + name + '-adv', 'advanceLabor', fig.advance, 'p-school'));
+      return list;
+    }
+    async function show(name, fig, withRefused) {
+      const errors = {};
+      if (withRefused) {
+        errors['pr2-' + name + '-ref-in'] = SyncStatus.REJECTED;
+        errors['pr2-' + name + '-ref-ex'] = SyncStatus.REJECTED;
+      }
+      Accounts.CONTRACTOR_COST_START = spec.start;
+      await set(K.parties, [{ id: 'party-pr2', name: 'Party PR2' }]);
+      await set(K.agreements, [{ id: 'ag-pr2', partyId: 'party-pr2', projectId: 'p-school', method: 'lump', lumpAmount: 1000000, description: 'PR2 agreement', currency: 'IQD' }]);
+      await set(K.accountTxns, txnsFor(name, fig));
+      await set(K.syncErrors, errors);
+      await set(K.outbox, []);
+      await set(K.finance, { 'p-school': { contractAmount: spec.contract }, 'p-road': { contractAmount: 20000000 }, 'p-market': { contractAmount: 15000000 } });
+      await set(K.subcontracts, []);
+      await set(K.terms, {});
+      await set(K.amendments, []);
+      await set(K.entries, rowsFor(name, fig, withRefused));
+      if (location.hash !== '#project/p-school') location.hash = '#project/p-school';
+      render();
+      const main = document.querySelector('#main');
+      return { text: main ? main.innerText : '', figures: readFigures() };
+    }
+    let result = { error: 'not run', entryCount: snap.entries.length, wantStart: snap.start };
+    try {
+      const states = [];
+      for (const name of ['S1', 'S2', 'S3']) {
+        const fig = spec.states[name];
+        const bare = await show(name, fig, false);
+        const full = await show(name, fig, true);
+        states.push({ name: name, text: full.text, figures: full.figures, bare: bare.figures });
+      }
+      result = { states: states, entryCount: snap.entries.length, wantStart: snap.start };
+    } catch (err) {
+      result = { error: String(err && (err.stack || err.message) || err), entryCount: snap.entries.length, wantStart: snap.start };
+    } finally {
+      try {
+        Accounts.CONTRACTOR_COST_START = snap.start;
+        await set(K.entries, snap.entries);
+        await set(K.accountTxns, snap.accountTxns);
+        await set(K.parties, snap.parties);
+        await set(K.agreements, snap.agreements);
+        await set(K.syncErrors, snap.syncErrors);
+        await set(K.outbox, snap.outbox);
+        await set(K.finance, snap.finance);
+        await set(K.subcontracts, snap.subcontracts);
+        await set(K.terms, snap.terms);
+        await set(K.amendments, snap.amendments);
+        await new Promise((resolve, reject) => {
+          const q = indexedDB.open('aj-p0');
+          q.onerror = () => reject(q.error || new Error('idb'));
+          q.onsuccess = () => {
+            const d = q.result;
+            const tx = d.transaction('entries', 'readwrite');
+            ids.forEach(id => tx.objectStore('entries').delete(id));
+            tx.oncomplete = () => { d.close(); resolve(1); };
+            tx.onerror = () => reject(tx.error);
+          };
+        });
+        render();
+      } catch (err) {
+        result.restoreError = String(err && (err.stack || err.message) || err);
+      }
+    }
+    result.restoredEntries = get(K.entries, []).length;
+    result.restoredStart = Accounts.CONTRACTOR_COST_START;
+    return result;
+  })()`);
+  let screenOk = !!(screenPack && !screenPack.error && !screenPack.restoreError && Array.isArray(screenPack.states) && screenPack.states.length === 3);
+  if (!screenOk) console.log('project screen figures pack ' + JSON.stringify(screenPack && (screenPack.error || screenPack.restoreError) ? { error: screenPack.error, restoreError: screenPack.restoreError } : screenPack));
+  if (screenOk && (screenPack.restoredEntries !== screenPack.entryCount || screenPack.restoredStart !== screenPack.wantStart)) {
+    screenOk = false;
+    console.log('project screen figures restore ' + JSON.stringify({ restoredEntries: screenPack.restoredEntries, entryCount: screenPack.entryCount, restoredStart: screenPack.restoredStart, wantStart: screenPack.wantStart }));
+  }
+  if (screenOk) {
+    for (const row of screenPack.states) {
+      const expect = projectScreenExpected(projectScreenSpec.states[row.name]);
+      const hash = require('crypto').createHash('sha256').update(String(row.text), 'utf8').digest('hex');
+      console.log('project screen figures ' + row.name + ' ' + hash);
+      const shownDue = expect.due < 0 ? Math.abs(expect.due) : expect.due;
+      const cls = expect.profit < 0 ? 'bad' : 'ok';
+      const fig = row.figures || {};
+      const bare = row.bare || {};
+      const sameBare = ['received', 'spent', 'due', 'total', 'profit'].every(key => bare[key] === fig[key]);
+      const branch = row.name === 'S1' ? expect.due > 0 && expect.profit >= 0 : row.name === 'S2' ? expect.due < 0 : expect.profit < 0;
+      const match = fig.n === 6 && fig.received === expect.received && fig.spent === expect.spent && fig.due === shownDue && fig.total === expect.total && fig.profit === expect.profit && fig.cls === cls && sameBare && branch && hash === projectScreenGolden[row.name];
+      if (!match) {
+        screenOk = false;
+        console.log('project screen figures mismatch ' + row.name + ' ' + JSON.stringify({ hash, expect, shownDue, cls, fig, bare, branch, sameBare }));
+        console.log(row.text);
+      }
+    }
+  }
+  check('owner project page text is unchanged by projectScreenFigures', screenOk);
   await ev(`Accounts.CONTRACTOR_COST_START = '2026-10-01'; location.hash = '#project/p-school'; dispatchEvent(new HashChangeEvent('hashchange')); 1`);
   await sleep(250);
   const datedProject = await ev(`(document.querySelector('#main') && document.querySelector('#main').innerText) || ''`);
