@@ -4698,6 +4698,120 @@ let chrome;
     && codeqlTypes.listC === '\u2014' && codeqlTypes.listT === '\u2014');
   if (!typeOk) console.log('codeql107 types ' + JSON.stringify(codeqlTypes));
   check('codeql107: typeLabel and byType show — for constructor and toString', typeOk);
+  async function entryPills(role) {
+    await go(`${BASE}index.html?role=${role}#entry`);
+    await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+    await sleep(300);
+    return ev(`(() => {
+      const pills = [...document.querySelectorAll('#main button.pill[data-type]')].map(el => el.textContent);
+      const text = document.body.innerText || '';
+      return {
+        pills,
+        banned: text.indexOf('مرتجع مواد') >= 0 || text.indexOf('إرجاع للبائع') >= 0,
+        error: !!document.querySelector('#render-error'),
+      };
+    })()`);
+  }
+  const ownerPills = await entryPills('owner');
+  const sitePills = await entryPills('site');
+  const wantPills = ['مصروف', 'مواد', 'عمالة/سلفة', 'مقاول', 'دفعة عميل'];
+  const pillsOk = !!(ownerPills && sitePills
+    && JSON.stringify(ownerPills.pills) === JSON.stringify(wantPills)
+    && JSON.stringify(sitePills.pills) === JSON.stringify(wantPills)
+    && !ownerPills.banned && !sitePills.banned
+    && !ownerPills.error && !sitePills.error);
+  if (!pillsOk) console.log('r1 B1 ' + JSON.stringify({ ownerPills, sitePills }));
+  check('r1 B1: entry type pills stay the five existing labels', pillsOk);
+  await go(`${BASE}index.html?role=owner#home`);
+  await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+  await sleep(300);
+  const b2 = await ev(`(async () => {
+    const prev = get(K.entries, []);
+    const now = Date.now();
+    function row(id, entryType, extra) {
+      return Object.assign({
+        id, projectId: 'p-school', direction: 'expense', entryType, amount: entryType === 'materials' ? 1000000 : 200000,
+        currency: 'IQD', entryDate: '2026-12-01', description: id, partyName: '', isReversal: false,
+        createdAtDevice: now, createdAtServer: now, createdBy: 'u-ameer', createdByName: 'أمير', deviceId: 'r1b2',
+      }, extra || {});
+    }
+    await set(K.entries, prev.concat([
+      row('r1b2-buy', 'materials'),
+      row('r1b2-ret', 'materialReturn', { createdAtDevice: now + 1 }),
+      row('r1b2-rev', 'materialReturn', { createdAtDevice: now + 2, isReversal: true, reversesEntryId: 'r1b2-ret', reversalReason: 'r1' }),
+    ]));
+    function open(hash) {
+      location.hash = hash;
+      render();
+      return {
+        error: !!document.querySelector('#render-error'),
+        text: document.body.innerText || '',
+      };
+    }
+    const home = open('#home');
+    const project = open('#project/p-school');
+    location.hash = '#detail/r1b2-ret';
+    render();
+    const box = document.querySelector('#main');
+    const typeRow = [...box.querySelectorAll('.kv')].find(el => ((el.querySelector('span') || {}).textContent || '') === 'النوع');
+    const typeRet = typeRow && typeRow.querySelector('b') ? typeRow.querySelector('b').textContent : '';
+    location.hash = '#detail/r1b2-rev';
+    render();
+    const revBox = document.querySelector('#main');
+    const revRow = [...revBox.querySelectorAll('.kv')].find(el => ((el.querySelector('span') || {}).textContent || '') === 'النوع');
+    const typeRev = revRow && revRow.querySelector('b') ? revRow.querySelector('b').textContent : '';
+    const detailText = document.body.innerText || '';
+    const detailError = !!document.querySelector('#render-error');
+    await set(K.entries, prev);
+    render();
+    const banned = text => text.indexOf('مرتجع مواد') >= 0 || text.indexOf('إرجاع للبائع') >= 0;
+    return {
+      homeError: home.error,
+      projectError: project.error,
+      detailError,
+      typeRet,
+      typeRev,
+      banned: banned(home.text) || banned(project.text) || banned(detailText),
+    };
+  })()`);
+  const b2ok = !!(b2 && !b2.homeError && !b2.projectError && !b2.detailError && !b2.banned
+    && b2.typeRet === '\u2014' && b2.typeRev === 'تصحيح (قيد عكسي) · \u2014');
+  if (!b2ok) console.log('r1 B2 ' + JSON.stringify(b2));
+  check('r1 B2: seeded return renders with an em dash and no return label', b2ok);
+  await go(`${BASE}index.html?role=site#home`);
+  await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+  await sleep(300);
+  const b3 = await ev(`(async () => {
+    function spent() {
+      location.hash = '#home';
+      render();
+      const row = [...document.querySelectorAll('#main .kv')].find(el => ((el.querySelector(':scope > span') || {}).textContent || '') === 'مشروع المدرسة');
+      const num = row && row.querySelector('span.num');
+      if (!num) return null;
+      return Number(String(num.textContent).replace(/,/g, '').replace('\\u2212', '-'));
+    }
+    const before = spent();
+    const prev = get(K.entries, []);
+    const day = today();
+    const now = Date.now();
+    function row(id, entryType, amount) {
+      return {
+        id, projectId: 'p-school', direction: 'expense', entryType, amount, currency: 'IQD',
+        entryDate: day, description: id, partyName: '', isReversal: false,
+        createdAtDevice: now, createdAtServer: now, createdBy: 'u-ahmed', createdByName: 'أحمد', deviceId: 'r1b3',
+      };
+    }
+    await set(K.entries, prev.concat([
+      row('r1b3-buy', 'materials', 1000000),
+      row('r1b3-ret', 'materialReturn', 200000),
+    ]));
+    const after = spent();
+    await set(K.entries, prev);
+    render();
+    return { before, after, delta: after == null || before == null ? null : after - before, error: !!document.querySelector('#render-error') };
+  })()`);
+  if (!(b3 && b3.delta === 800000)) console.log('r1 B3 ' + JSON.stringify(b3));
+  check('r1 B3: site today spent moves by 800,000', !!(b3 && b3.before != null && b3.delta === 800000 && !b3.error));
   const p = results.filter(r => r[1]).length; console.log(`browser checks: ${p}/${results.length} passed`);
   ws.close(); chrome.kill(); process.exit(p === results.length ? 0 : 1);
 })().catch(e => { console.error(e); if (chrome) chrome.kill(); process.exit(2); });
