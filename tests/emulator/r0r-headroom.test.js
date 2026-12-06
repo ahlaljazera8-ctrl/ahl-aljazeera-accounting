@@ -243,7 +243,9 @@ function leftOf(bound, cal) {
 }
 
 function line(kind, id, before, after) {
-  const fmt = row => row.pass + '/' + row.fail + ' left ' + row.low.toFixed(1) + '-' + row.high.toFixed(1);
+  const fmt = row => row.deniedAtZero
+    ? 'denied-at-0'
+    : row.pass + '/' + row.fail + ' left ' + row.low.toFixed(1) + '-' + row.high.toFixed(1);
   console.log('R0R ' + kind + ' ' + id + ' before ' + fmt(before) + ' after ' + fmt(after));
 }
 
@@ -267,7 +269,28 @@ test('RC5 expression headroom before and after the R0r refactor', { timeout: 600
     console.log('R0R cal pass=' + cal.pass + ' fail=' + cal.fail
       + ' per10=' + (10 * unitLow).toFixed(2) + '-' + (10 * unitHigh).toFixed(2));
 
+    // M5+M8 is a site user reversing its own linked subcontractor payment.
+    // The app copies subcontractId onto the reversal. On main the unpadded write
+    // is denied by the 1000-expression limit, so pad 0 does not pass.
+    async function measure(label, source, write, limitAtZero) {
+      if (limitAtZero) {
+        const zero = await probe(source, write);
+        if (!zero.ok) {
+          const msg = zero.err && zero.err.message ? zero.err.message : String(zero.err);
+          if (msg.includes('1000')) return { pass: 0, fail: 0, low: 0, high: 0, deniedAtZero: true };
+          throw new Error(label + ' pad 0 denied: ' + msg.slice(0, 600));
+        }
+      }
+      return leftOf(await ceiling(label, source, (src, units) => pad(src, ledgerAnchor(src), units), write), cal);
+    }
+
     const paths = [
+      { id: 'M5+M8', limitAtZero: true, run: async () => {
+        const orig = await seedOrig(SITE, {
+          entryType: 'subcontractor', subcontractId: 'sc1', amount: 3000000,
+        });
+        await putReversal(SITE, orig, { subcontractId: 'sc1' });
+      } },
       { id: 'M8+M9', run: async () => {
         const orig = await seedOrig(SITE, { entryType: 'labour', amount: 80000 });
         await putReversal(SITE, orig, { description: 'L:' + orig.id + ';تصحيح: ' });
@@ -306,8 +329,8 @@ test('RC5 expression headroom before and after the R0r refactor', { timeout: 600
 
     const measured = [];
     for (const pathRow of paths) {
-      const before = leftOf(await ceiling(pathRow.id + ' before', beforeRules, (src, units) => pad(src, ledgerAnchor(src), units), pathRow.run), cal);
-      const after = leftOf(await ceiling(pathRow.id + ' after', currentRules, (src, units) => pad(src, ledgerAnchor(src), units), pathRow.run), cal);
+      const before = await measure(pathRow.id + ' before', beforeRules, pathRow.run, pathRow.limitAtZero);
+      const after = await measure(pathRow.id + ' after', currentRules, pathRow.run, pathRow.limitAtZero);
       line('path', pathRow.id, before, after);
       measured.push({ id: pathRow.id, before, after });
     }

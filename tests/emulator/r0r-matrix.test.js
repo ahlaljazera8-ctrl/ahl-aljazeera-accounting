@@ -1,9 +1,13 @@
 // R0r allow/deny matrix for the ledger create paths in RC5.
-// The same rows must pass on main's rules and on the refactored rules.
+// Rows above the limit group have the same allow/deny on main and on this head.
+// The limit group is the exception: main denies those four shapes only because
+// the evaluation hits 1000 expressions, and this head allows them.
 // Local emulator only. R0R_RULES points at a scratch rules file for the main run and for mutants.
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const test = require('node:test');
+const assert = require('node:assert/strict');
 const { initializeTestEnvironment, assertFails, assertSucceeds } = require('@firebase/rules-unit-testing');
 const { doc, setDoc, serverTimestamp } = require('firebase/firestore');
 
@@ -23,6 +27,12 @@ function localHost(name) {
 
 const rulesPath = process.env.R0R_RULES || path.join(__dirname, '../../firestore.rules');
 const RULES = fs.readFileSync(rulesPath, 'utf8');
+const HEAD_RULES = fs.readFileSync(path.join(__dirname, '../../firestore.rules'), 'utf8');
+const MAIN_SHA = 'eb8afa774b27ce1e1a9c9a21c76d8badf29d97af';
+const MAIN_RULES = execFileSync('git', ['show', MAIN_SHA + ':firestore.rules'], {
+  encoding: 'utf8',
+  cwd: path.join(__dirname, '../..'),
+});
 
 let testEnv;
 let chain = Promise.resolve();
@@ -55,6 +65,27 @@ function db(uid) {
   const firestore = testEnv.authenticatedContext(uid).firestore();
   contexts.set(uid, firestore);
   return firestore;
+}
+
+async function loadRules(rules) {
+  const host = testEnv.emulators.firestore;
+  const url = 'http://' + host.host + ':' + host.port + '/emulator/v1/projects/' + PROJECT + ':securityRules';
+  const resp = await fetch(url, {
+    method: 'PUT',
+    body: JSON.stringify({ rules: { files: [{ content: rules }] } }),
+  });
+  if (!resp.ok) throw new Error(await resp.text());
+}
+
+async function expectLimitDenial(promise) {
+  try {
+    await promise;
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    assert.ok(message.includes('1000'), 'denial was not the 1000-expression limit: ' + message.slice(0, 500));
+    return;
+  }
+  throw new Error('write was allowed');
 }
 
 function userDoc(uid, over) {
@@ -272,4 +303,97 @@ testSeq('refuse a partyName longer than 100', () => seeded(async () => {
 
 testSeq('refuse a subcontract link on a materials row', () => seeded(async () => {
   await assertFails(put(SITE, 'bad-link', { entryType: 'materials', subcontractId: 'sc1' }));
+}));
+
+testSeq('refuse a reversal whose projectId differs from the original', () => seeded(async () => {
+  await adminSet('projects', 'p2', projectDoc('p2', 'active'));
+  const orig = { id: 'rev-proj', projectId: 'p2', direction: 'expense', entryType: 'materials', amount: 1000 };
+  await adminSet('ledgerEntries', orig.id, entry(OWNER, orig.id, { projectId: 'p2', createdAtServer: new Date() }));
+  await assertFails(setDoc(doc(db(OWNER), 'ledgerEntries', 'rev_' + orig.id), reversal(OWNER, orig, { projectId: 'p1' })));
+}));
+
+// The stored original is income/materials, which the app would not write. The reversal is a
+// normal expense/materials row, so typeOk passes and only orig.direction differs.
+testSeq('refuse a reversal whose direction differs from the original', () => seeded(async () => {
+  const orig = { id: 'rev-dir', projectId: 'p1', direction: 'income', entryType: 'materials', amount: 1000 };
+  await adminSet('ledgerEntries', orig.id, entry(OWNER, orig.id, {
+    direction: 'income', entryType: 'materials', createdAtServer: new Date(),
+  }));
+  await assertFails(setDoc(doc(db(OWNER), 'ledgerEntries', 'rev_' + orig.id), reversal(OWNER, orig, { direction: 'expense' })));
+}));
+
+testSeq('refuse a reversal whose entryType differs from the original', () => seeded(async () => {
+  const orig = { id: 'rev-type', projectId: 'p1', direction: 'expense', entryType: 'materials', amount: 1000 };
+  await adminSet('ledgerEntries', orig.id, entry(OWNER, orig.id, { createdAtServer: new Date() }));
+  await assertFails(setDoc(doc(db(OWNER), 'ledgerEntries', 'rev_' + orig.id), reversal(OWNER, orig, { entryType: 'labour' })));
+}));
+
+testSeq('refuse a missing project', () => seeded(async () => {
+  await assertFails(put(OWNER, 'bad-noproj', { projectId: 'p-none' }));
+}));
+
+testSeq('refuse a missing original', () => seeded(async () => {
+  const orig = { id: 'missing-orig', projectId: 'p1', direction: 'expense', entryType: 'materials', amount: 1000 };
+  await assertFails(setDoc(doc(db(OWNER), 'ledgerEntries', 'rev_' + orig.id), reversal(OWNER, orig)));
+}));
+
+// Allowed on this head. Denied on main only by the 1000-expression limit.
+// These rows load both rulesets themselves, so a mutant file in R0R_RULES does not change them.
+// M5+M8 is the app path: ledger.js copies subcontractId onto the reversal, and a site
+// subcontractor row carries a link. The other three shapes are handmade.
+async function limitFlip(prepare) {
+  await seed();
+  const write = await prepare();
+  try {
+    await loadRules(MAIN_RULES);
+    await expectLimitDenial(write());
+    await loadRules(HEAD_RULES);
+    await assertSucceeds(write());
+  } finally {
+    await loadRules(RULES);
+  }
+}
+
+testSeq('limit M5+M8 site reversal of its own linked subcontractor payment', () => limitFlip(async () => {
+  const orig = { id: 'lim-m58', projectId: 'p1', direction: 'expense', entryType: 'subcontractor', amount: 3000000, subcontractId: 'sc1' };
+  await adminSet('ledgerEntries', orig.id, entry(SITE, orig.id, {
+    entryType: 'subcontractor', subcontractId: 'sc1', amount: 3000000, createdAtServer: new Date(),
+  }));
+  return () => setDoc(doc(db(SITE), 'ledgerEntries', 'rev_' + orig.id), reversal(SITE, orig, { subcontractId: 'sc1' }));
+}));
+
+testSeq('limit M5+M8+L handmade site L: reversal of its own linked subcontractor payment', () => limitFlip(async () => {
+  const orig = { id: 'lim-m58l', projectId: 'p1', direction: 'expense', entryType: 'subcontractor', amount: 3000000, subcontractId: 'sc1' };
+  await adminSet('ledgerEntries', orig.id, entry(SITE, orig.id, {
+    entryType: 'subcontractor', subcontractId: 'sc1', amount: 3000000, createdAtServer: new Date(),
+  }));
+  return () => setDoc(doc(db(SITE), 'ledgerEntries', 'rev_' + orig.id), reversal(SITE, orig, {
+    subcontractId: 'sc1', description: 'L:' + orig.id + ';تصحيح: ',
+  }));
+}));
+
+testSeq('limit M3+M7 handmade owner reversal of a foreman-linked subcontractor row', () => limitFlip(async () => {
+  const orig = {
+    id: 'lim-m37', projectId: 'p1', direction: 'expense', entryType: 'subcontractor',
+    amount: 3000000, subcontractId: 'sc1', foremanId: 'fm1',
+  };
+  await adminSet('ledgerEntries', orig.id, entry(OWNER, orig.id, {
+    entryType: 'subcontractor', subcontractId: 'sc1', foremanId: 'fm1', amount: 3000000, createdAtServer: new Date(),
+  }));
+  return () => setDoc(doc(db(OWNER), 'ledgerEntries', 'rev_' + orig.id), reversal(OWNER, orig, {
+    subcontractId: 'sc1', foremanId: 'fm1',
+  }));
+}));
+
+testSeq('limit M3+M7+L handmade owner L: reversal of a foreman-linked subcontractor row', () => limitFlip(async () => {
+  const orig = {
+    id: 'lim-m37l', projectId: 'p1', direction: 'expense', entryType: 'subcontractor',
+    amount: 3000000, subcontractId: 'sc1', foremanId: 'fm1',
+  };
+  await adminSet('ledgerEntries', orig.id, entry(OWNER, orig.id, {
+    entryType: 'subcontractor', subcontractId: 'sc1', foremanId: 'fm1', amount: 3000000, createdAtServer: new Date(),
+  }));
+  return () => setDoc(doc(db(OWNER), 'ledgerEntries', 'rev_' + orig.id), reversal(OWNER, orig, {
+    subcontractId: 'sc1', foremanId: 'fm1', description: 'L:' + orig.id + ';تصحيح: ',
+  }));
 }));
