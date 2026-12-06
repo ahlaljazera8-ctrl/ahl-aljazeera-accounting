@@ -230,7 +230,7 @@
     for (const key of RETURN_COPY_KEYS) {
       const left = orig[key];
       const right = entry[key];
-      if (left === undefined && right === undefined) continue;
+      if ((left === undefined || left === '') && (right === undefined || right === '')) continue;
       if (left !== right) return false;
     }
     return true;

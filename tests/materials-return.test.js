@@ -202,6 +202,18 @@ test('C1c cap, refused row, reversed return, unclamped remainder, and a toString
   assert.equal(api.returnableLeft(named, [named, builtin], {}), 60);
   accept(validReturn({ id: 'fit-ts', amount: 60, returnsEntryId: 'buy-ts' }), [named, builtin], { errors: {} });
   refuse(validReturn({ id: 'over-ts', amount: 61, returnsEntryId: 'buy-ts' }), [named, builtin], 'RETURN_OVER_CAP', { errors: {} });
+
+  const incomeLive = validReturn({
+    id: 'income-live',
+    amount: 400,
+    direction: 'income',
+    refundTo: 'vendorCredit',
+    returnsEntryId: 'buy',
+    partyName: 'Acme',
+  });
+  assert.equal(api.returnableLeft(buy, [buy, incomeLive], {}), 1000);
+  accept(validReturn({ id: 'after-income', amount: 1000, returnsEntryId: 'buy' }), [buy, incomeLive]);
+  assert.deepStrictEqual(plain(api.vendorCredit([buy, incomeLive], {})), []);
 });
 
 test('C2 return date may equal the purchase and may not precede it', () => {
@@ -319,6 +331,12 @@ test('C7 and D9 reversals, field copy, refused reversal, and a refused return', 
   const parked = validReturn({ id: 'parked', amount: 100, returnsEntryId: 'buy' });
   accept(block, [buy, parked], { errors: { parked: 'refused' } });
   refuse(block, [buy, parked], 'PURCHASE_HAS_LIVE_RETURN');
+
+  const blankForeman = validReturn({ id: 'blank-fm', amount: 50, refundTo: 'owner', foremanId: '' });
+  accept(blankForeman, [buy]);
+  const blankRev = reversalOf(blankForeman);
+  assert.equal(Object.hasOwn(blankRev, 'foremanId'), false);
+  accept(blankRev, [buy, blankForeman]);
 });
 
 test('C8 C9 C13 link, project, materials-only, frozen purchase, owner only', () => {
@@ -442,6 +460,18 @@ test('C12 figures, project list, project summary, and today spent', () => {
   assert.equal(api.totals([purchase({ entryDate: day }), validReturn({ entryDate: day })]).spent, 800000);
   assert.equal(api.totals([validReturn({ entryDate: day })]).spent, -200000);
   assert.equal(api.fmt(-200000), '\u2212200,000');
+  const purchaseA = purchase({ id: 'buy-a', amount: 1000000 });
+  const purchaseB = purchase({ id: 'buy-b', amount: 500000 });
+  const dropped = plain(api.totals([
+    purchaseA,
+    reversalOf(purchaseA),
+    purchaseB,
+    validReturn({ id: 'ret-b', amount: 100000, returnsEntryId: 'buy-b' }),
+  ]));
+  assert.equal(dropped.purchases, 500000);
+  assert.equal(dropped.returned, 100000);
+  assert.equal(dropped.net, 400000);
+  assert.equal(dropped.net, dropped.byType.materials);
 });
 
 test('C12 foreman cash: same foreman, other foreman, chosen foreman, and the reversal', () => {
