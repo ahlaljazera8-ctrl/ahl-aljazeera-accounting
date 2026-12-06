@@ -452,7 +452,7 @@ function data() {
   return { u, projects: L.visibleProjects(u, projects, POLICY), entries: L.visibleEntries(u, entries, projects, POLICY), allProjects: projects };
 }
 /** @param {any} e */
-const typeLabel = e => (e.isReversal ? 'تصحيح (قيد عكسي) · ' : '') + (L.ENTRY_TYPES[e.entryType] ? L.ENTRY_TYPES[e.entryType].label : '—');
+const typeLabel = e => (e.isReversal ? 'تصحيح (قيد عكسي) · ' : '') + (Object.hasOwn(L.ENTRY_TYPES, e.entryType) ? L.ENTRY_TYPES[e.entryType].label : '—');
 /** @param {any} id */
 const entryHref = id => (window.DomSafe ? DomSafe.entryHref(id) : '#home');
 /** @param {any} id */
@@ -826,7 +826,7 @@ const views = {
     const { u, projects, entries } = data();
     const p = projects.find(x => x.id === id); if (!p) return '<div class="card">المشروع غير متاح</div>';
     const es = entries.filter(e => e.projectId === id); const s = L.projectSummary(u, counts(es));
-    let card = `<div class="kv"><span>المصروف</span>${money(s.spent)}</div>${Object.entries(s.byType).map(([k, v]) => `<div class="kv"><span>${L.ENTRY_TYPES[k] ? L.ENTRY_TYPES[k].label : '—'}</span><b class="num">${L.fmt(v)}</b></div>`).join('')}`;
+    let card = `<div class="kv"><span>المصروف</span>${money(s.spent)}</div>${Object.entries(s.byType).map(([k, v]) => `<div class="kv"><span>${Object.hasOwn(L.ENTRY_TYPES, k) ? L.ENTRY_TYPES[k].label : '—'}</span><b class="num">${L.fmt(v)}</b></div>`).join('')}`;
     if (L.can(u, 'owner')) {
       const { received, spent, due, total, profit } = projectScreenFigures(id);
       const dueLabel = due < 0 ? 'سلف زايدة على المقاولين' : 'المستحق للمقاولين';
@@ -1555,7 +1555,7 @@ function renderScreen() {
   const printRoot = $('#print-root');
   if (printRoot) printRoot.innerHTML = '';
   const [view, arg] = (location.hash.slice(1) || 'home').split('/');
-  const v = /** @type {Record<string, (arg?: string) => string>} */ (views)[view] ? view : 'home';
+  const v = Object.hasOwn(views, view) ? view : 'home';
   if (v === 'entry') {
     if (!state.entrySeen && !state.fmCarry) {
       state.foremanId = '';
