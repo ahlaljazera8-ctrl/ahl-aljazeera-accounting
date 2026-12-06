@@ -1,6 +1,14 @@
 'use strict';
 // Screens and click handlers. Boot, seed, and the login timeout stay in app.js.
 const L = window.Ledger, POLICY = L.DEFAULT_POLICY;
+function fillAppVersion() {
+  const text = 'إصدار التطبيق: ' + L.APP_VERSION;
+  const login = $('#app-version');
+  const home = $('#app-version-home');
+  if (login) login.textContent = text;
+  if (home) home.textContent = text;
+}
+fillAppVersion();
 /**
  * @typedef {{
  *   type: string,
@@ -444,7 +452,7 @@ function data() {
   return { u, projects: L.visibleProjects(u, projects, POLICY), entries: L.visibleEntries(u, entries, projects, POLICY), allProjects: projects };
 }
 /** @param {any} e */
-const typeLabel = e => (e.isReversal ? 'تصحيح (قيد عكسي) · ' : '') + L.ENTRY_TYPES[e.entryType].label;
+const typeLabel = e => (e.isReversal ? 'تصحيح (قيد عكسي) · ' : '') + (L.ENTRY_TYPES[e.entryType] ? L.ENTRY_TYPES[e.entryType].label : '—');
 /** @param {any} id */
 const entryHref = id => (window.DomSafe ? DomSafe.entryHref(id) : '#home');
 /** @param {any} id */
@@ -731,7 +739,8 @@ const views = {
         <div class="kv"><span>إجمالي المصروف</span>${money(spent)}</div>
         <div class="kv"><span>صافي الربح</span><span class="${profit < 0 ? 'bad' : 'ok'}">${money(profit)}</span></div></div>
         ${rejectedHomeLink(u)}
-        <a class="btn" href="#entry">+ قيد جديد</a><button class="btn ghost" id="csv">تصدير نسخة (CSV)</button>`;
+        <a class="btn" href="#entry">+ قيد جديد</a><button class="btn ghost" id="csv">تصدير نسخة (CSV)</button>
+        <p class="note" id="app-version-home"></p>`;
     }
     const mine = entries.filter(e => e.createdBy === u.uid).slice(-3).reverse();
     return ex + sync + `<div class="card"><h2>مشاريعي (${projects.length})</h2>${projects.map(p => {
@@ -739,7 +748,8 @@ const views = {
         return `<div class="kv"><span>${esc(p.name)}</span><b>مصروف اليوم: <span class="num">${L.fmt(L.totals(s).spent)}</span></b></div>`; }).join('')}</div>
       <div class="card"><h2>آخر قيودي</h2>${mine.map(e => entryRow(e, u, entries)).join('') || '<div class="note">لا يوجد</div>'}</div>
       ${rejectedHomeLink(u)}
-      <a class="btn" href="#entry">+ قيد جديد</a>`;
+      <a class="btn" href="#entry">+ قيد جديد</a>
+      <p class="note" id="app-version-home"></p>`;
   },
   /** @param {any} [pid] */
   entry(pid) {
@@ -816,7 +826,7 @@ const views = {
     const { u, projects, entries } = data();
     const p = projects.find(x => x.id === id); if (!p) return '<div class="card">المشروع غير متاح</div>';
     const es = entries.filter(e => e.projectId === id); const s = L.projectSummary(u, counts(es));
-    let card = `<div class="kv"><span>المصروف</span>${money(s.spent)}</div>${Object.entries(s.byType).map(([k, v]) => `<div class="kv"><span>${L.ENTRY_TYPES[k].label}</span><b class="num">${L.fmt(v)}</b></div>`).join('')}`;
+    let card = `<div class="kv"><span>المصروف</span>${money(s.spent)}</div>${Object.entries(s.byType).map(([k, v]) => `<div class="kv"><span>${L.ENTRY_TYPES[k] ? L.ENTRY_TYPES[k].label : '—'}</span><b class="num">${L.fmt(v)}</b></div>`).join('')}`;
     if (L.can(u, 'owner')) {
       const { received, spent, due, total, profit } = projectScreenFigures(id);
       const dueLabel = due < 0 ? 'سلف زايدة على المقاولين' : 'المستحق للمقاولين';
@@ -1602,6 +1612,7 @@ function renderScreen() {
   $('#title').textContent = heading;
   const statementCaret = window.AccountsView && typeof AccountsView.statementCaret === 'function' ? AccountsView.statementCaret() : null;
   $('#main').innerHTML = /** @type {Record<string, (arg?: string) => string>} */ (views)[v](arg) + confirmDialog();
+  fillAppVersion();
   const routeKey = v + '/' + (arg || '');
   if (routeKey !== lastRouteKey) {
     lastRouteKey = routeKey;

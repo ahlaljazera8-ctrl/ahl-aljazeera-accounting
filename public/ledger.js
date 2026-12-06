@@ -21,26 +21,36 @@
   };
 
   /** @type {ReadonlyMap<string, number>} */
-  const TYPE_SIGN = new Map([['expense', 1], ['materials', 1], ['labour', 1], ['subcontractor', 1], ['clientPayment', 1]]);
+  const TYPE_SIGN = new Map([['expense', 1], ['materials', 1], ['labour', 1], ['subcontractor', 1], ['clientPayment', 1], ['materialReturn', -1]]);
   /** @param {LedgerEntry} e */
   function effect(e) { return (e.isReversal ? -1 : 1) * (TYPE_SIGN.get(String(e.entryType)) ?? 1); }
   /** @param {ForemanMove | null | undefined} m */
   function moveSign(m) { return m && m.isReversal ? -1 : 1; }
+  const APP_VERSION = 'aj-p0-v98';
 
   /** @param {readonly LedgerEntry[]} entries @returns {LedgerTotals} */
   function totals(entries) {
-    let income = 0, expense = 0;
+    let income = 0, expense = 0, returned = 0;
+    let sawReturn = false;
     /** @type {Record<string, number>} */
     const byType = {};
     for (const e of entries) {
       const v = /** @type {number} */ (e.amount) * effect(e);
       if (e.direction === 'income') income += v; else expense += v;
       if (e.direction === 'expense') {
-        const typeKey = /** @type {string} */ (e.entryType);
+        const rawKey = /** @type {string} */ (e.entryType);
+        const typeKey = rawKey === 'materialReturn' ? 'materials' : rawKey;
         byType[typeKey] = (byType[typeKey] || 0) + v;
+        if (rawKey === 'materialReturn') {
+          sawReturn = true;
+          returned += -v;
+        }
       }
     }
-    return { received: income, spent: expense, profit: income - expense, byType };
+    /** @type {LedgerTotals} */
+    const out = { received: income, spent: expense, profit: income - expense, byType };
+    if (sawReturn) out.returned = returned;
+    return out;
   }
 
   /** @param {LedgerProject | null | undefined} project */
@@ -1171,5 +1181,5 @@
     projectSummary, validateEntry, parseAmount, recorderName, displayRecorder, reversalId, createLedger, makeReversal, toCSV, csvCell, baghdadStamp, CSV_COLS, canExportCSV, canCreateProject, countedEntries, fmt, subcontractBalance,
     baghdadTime, entryExportFields, entryToCSV, projectEntryList, foremanBalance, validateForemanMove, foremanMoveReversal, settleGuard, foremanDeleteBlock, guardedForemanDelete, personProjectDeleteBlock,
     rememberedProjectName, deletedProjectEntries, canExportRejected, rejectedLogoutBlocked, rejectedEntriesToCSV, REJECTED_HEADERS,
-    FOREMAN_CUSTODY_COLS, FOREMAN_SUMMARY_COLS, foremanCustodyToCSV, foremanSummaryToCSV, westernDigits };
+    FOREMAN_CUSTODY_COLS, FOREMAN_SUMMARY_COLS, foremanCustodyToCSV, foremanSummaryToCSV, westernDigits, APP_VERSION };
 });
