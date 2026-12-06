@@ -325,3 +325,144 @@ test('a grouped foreman amount follows the sentence and the saved number', () =>
   const regrouped = box.foremanMoves.filter(row => row && row.amount === 150000);
   assert.equal(regrouped.length, 1);
 });
+
+const BUILTIN_IDS = ['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__', 'u-1'];
+const BUILTIN_FOREMAN = 'fm-builtin';
+
+function builtinRefusalMap() {
+  const errors = JSON.parse('{"constructor":"رُفض الإرسال","toString":"رُفض الإرسال","valueOf":"رُفض الإرسال","hasOwnProperty":"رُفض الإرسال","__proto__":"رُفض الإرسال","u-1":"رُفض الإرسال"}');
+  assert.equal(Object.hasOwn(errors, '__proto__'), true);
+  return errors;
+}
+
+/**
+ * @param {string} html
+ * @param {string} label
+ * @param {number} amount
+ */
+function assertMoneyLine(html, label, amount) {
+  assert.ok(html.includes('<span>' + label + '</span>' + String(amount)), label + ' ' + amount);
+}
+
+/**
+ * @param {string} html
+ * @param {string} heading
+ */
+function historyEntryCount(html, heading) {
+  const marker = '<h2>' + heading + '</h2>';
+  const start = html.indexOf(marker);
+  assert.ok(start >= 0, heading);
+  const rest = html.slice(start + marker.length);
+  const next = rest.indexOf('<h2>');
+  const block = next < 0 ? rest : rest.slice(0, next);
+  return (block.match(/class="entry"/g) || []).length;
+}
+
+/**
+ * @param {() => void} fill
+ * @param {(views: Record<string, (id?: string) => string>) => void} check
+ */
+function withBuiltinCard(fill, check) {
+  const saved = {
+    foremen: store.foremen,
+    foremanMoves: store.foremanMoves,
+    entries: store.entries,
+    projects: store.projects,
+    outbox: store.outbox,
+    syncErrors: store.syncErrors,
+  };
+  const views = {};
+  UI.install({
+    views,
+    titles: {},
+    state: {},
+    render() {},
+    esc: s => String(s ?? ''),
+    money: n => String(n),
+    queueDoc() {},
+    confirmShell: () => '',
+    lastSyncAt: () => 0,
+    formatSyncTime: () => '',
+  });
+  try {
+    store.foremen = [{ id: BUILTIN_FOREMAN, docType: 'foreman', name: 'خلفة', note: '', projectId: 'p-builtin' }];
+    store.projects = [{ id: 'p-builtin', name: 'مشروع', status: 'active' }];
+    store.outbox = [];
+    store.foremanMoves = [];
+    store.entries = [];
+    store.syncErrors = {};
+    fill();
+    check(/** @type {Record<string, (id?: string) => string>} */ (views));
+  } finally {
+    store.foremen = saved.foremen;
+    store.foremanMoves = saved.foremanMoves;
+    store.entries = saved.entries;
+    store.projects = saved.projects;
+    store.outbox = saved.outbox;
+    store.syncErrors = saved.syncErrors;
+  }
+}
+
+test('foreman card includes prototype-named ids in advances, spent, and remaining when they are not refused', () => {
+  withBuiltinCard(() => {
+    store.foremanMoves = BUILTIN_IDS.map(id => ({
+      id,
+      foremanId: BUILTIN_FOREMAN,
+      kind: 'advance',
+      amount: 100,
+      date: '2026-11-03',
+      note: '',
+      isReversal: false,
+    }));
+  }, views => {
+    const detail = views.foreman(BUILTIN_FOREMAN);
+    const list = views.foremen();
+    for (const html of [detail, list]) {
+      assertMoneyLine(html, 'السلف', 600);
+      assertMoneyLine(html, 'المتبقي معه', 600);
+    }
+    assert.equal(historyEntryCount(detail, 'السلف'), 6);
+  });
+  withBuiltinCard(() => {
+    store.entries = BUILTIN_IDS.map(id => ({
+      id,
+      projectId: 'p-builtin',
+      foremanId: BUILTIN_FOREMAN,
+      direction: 'expense',
+      entryType: 'materials',
+      amount: 100,
+      isReversal: false,
+    }));
+  }, views => {
+    const detail = views.foreman(BUILTIN_FOREMAN);
+    const list = views.foremen();
+    for (const html of [detail, list]) {
+      assertMoneyLine(html, 'مجموع المصروف', 600);
+      assertMoneyLine(html, 'مستحق للخلفة', 600);
+    }
+    assert.equal(historyEntryCount(detail, 'المصاريف'), 6);
+  });
+});
+
+test('foreman card excludes prototype-named ids when they are own-key refusals', () => {
+  withBuiltinCard(() => {
+    store.syncErrors = builtinRefusalMap();
+    store.foremanMoves = BUILTIN_IDS.concat(['ok-1']).map(id => ({
+      id,
+      foremanId: BUILTIN_FOREMAN,
+      kind: 'advance',
+      amount: 100,
+      date: '2026-11-03',
+      note: '',
+      isReversal: false,
+    }));
+  }, views => {
+    const detail = views.foreman(BUILTIN_FOREMAN);
+    const list = views.foremen();
+    for (const html of [detail, list]) {
+      assertMoneyLine(html, 'السلف', 100);
+      assertMoneyLine(html, 'المتبقي معه', 100);
+    }
+    assert.equal(historyEntryCount(detail, 'السلف'), 1);
+  });
+});

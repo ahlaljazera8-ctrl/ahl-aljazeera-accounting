@@ -114,12 +114,12 @@
     let advances = 0;
     let spent = 0;
     for (const move of moveRows) {
-      if (!move || !move.id || errors[move.id] || move.foremanId !== foremanId || move.kind !== 'advance') continue;
+      if (!move || !move.id || (Object.hasOwn(errors, move.id) && errors[move.id]) || move.foremanId !== foremanId || move.kind !== 'advance') continue;
       if (typeof move.amount !== 'number' || !Number.isFinite(move.amount)) continue;
       advances += move.amount * Ledger.moveSign(move);
     }
     for (const row of entryRows) {
-      if (!row || !row.id || errors[row.id] || row.foremanId !== foremanId || row.direction !== 'expense') continue;
+      if (!row || !row.id || (Object.hasOwn(errors, row.id) && errors[row.id]) || row.foremanId !== foremanId || row.direction !== 'expense') continue;
       if (typeof row.amount !== 'number' || !Number.isFinite(row.amount)) continue;
       spent += row.amount * Ledger.effect(row);
     }
@@ -215,8 +215,8 @@
    */
   function history(id, screen) {
     const errs = syncErrors();
-    const advanceRows = moves().filter(move => move && move.foremanId === id && !errs[/** @type {string} */ (move.id)]);
-    const spent = entries().filter(row => row && row.foremanId === id && row.direction === 'expense' && !errs[/** @type {string} */ (row.id)]);
+    const advanceRows = moves().filter(move => move && move.foremanId === id && !(Object.hasOwn(errs, /** @type {string} */ (move.id)) && errs[/** @type {string} */ (move.id)]));
+    const spent = entries().filter(row => row && row.foremanId === id && row.direction === 'expense' && !(Object.hasOwn(errs, /** @type {string} */ (row.id)) && errs[/** @type {string} */ (row.id)]));
     const moveHtml = advanceRows.map(move => {
       const sign = Ledger.moveSign(move);
       const cls = move.kind === 'advance' ? 'ok' : '';
