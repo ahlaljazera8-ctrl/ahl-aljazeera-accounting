@@ -4349,6 +4349,42 @@ let chrome;
     }
   })()`);
   check('gate on: a normal logout keeps aj-ph-<uid> until the refused detail has shown 12b, and the next normal logout deletes it', !!(logoutPair && logoutPair.kept && released && released.shown && released.offered && released.login && released.gone));
+  await go(`${BASE}index.html?role=owner#project/p-school`);
+  await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+  await sleep(300);
+  const signedRows = await ev(`(async () => {
+    const minus = '\\u2212';
+    function textOf(node) { return node && node.textContent ? node.textContent.trim() : ''; }
+    function entryAmount(description) {
+      const row = [...document.querySelectorAll('#main .entry')].find(el => (el.textContent || '').includes(description));
+      return textOf(row && row.querySelector('a.entry-open > span.num'));
+    }
+    location.hash = '#project/p-school';
+    render();
+    const list = entryAmount('تصحيح: إدخال خاطئ');
+    location.hash = '#detail/rev_seed-4';
+    render();
+    const detailRow = [...document.querySelectorAll('#main .kv')].find(el => ((el.querySelector('span') || {}).textContent || '') === 'المبلغ');
+    const detail = textOf(detailRow && detailRow.querySelector('b.num'));
+    const linked = { id: 'r0a-sub-linked-rev', projectId: 'p-school', direction: 'expense', entryType: 'subcontractor', amount: 180000, currency: 'IQD', entryDate: '2026-10-28', description: 'r0a linked reversal', partyName: '', isReversal: true, reversesEntryId: 'seed-3', reversalReason: 'r0a', subcontractId: 'sc-kahraba', createdAtDevice: 1, createdAtServer: 1, createdBy: 'u-ameer', deviceId: 'seed' };
+    const loose = { id: 'r0a-sub-loose-rev', projectId: 'p-school', direction: 'expense', entryType: 'subcontractor', amount: 90000, currency: 'IQD', entryDate: '2026-10-28', description: 'r0a loose reversal', partyName: '', isReversal: true, reversesEntryId: 'seed-3', reversalReason: 'r0a', createdAtDevice: 2, createdAtServer: 2, createdBy: 'u-ameer', deviceId: 'seed' };
+    const prev = get(K.entries, []);
+    await set(K.entries, prev.concat([linked, loose]));
+    location.hash = '#sub/sc-kahraba';
+    render();
+    function amountFor(description) {
+      const row = [...document.querySelectorAll('#main .kv, #main .entry')].find(el => (el.textContent || '').includes(description));
+      return textOf(row && row.querySelector('b.num'));
+    }
+    const pay = amountFor('r0a linked reversal');
+    const looseAmount = amountFor('r0a loose reversal');
+    await set(K.entries, prev);
+    return { list, detail, pay, looseAmount, minus };
+  })()`);
+  check('render.js:611 reversal entry row is −50,000', !!(signedRows && signedRows.list === '\u2212' + '50,000'));
+  check('render.js:902 reversal detail amount is −50,000 د.ع', !!(signedRows && signedRows.detail === '\u2212' + '50,000 د.ع'));
+  check('render.js:931 reversal subcontractor pay row is −180,000', !!(signedRows && signedRows.pay === '\u2212' + '180,000'));
+  check('render.js:933 reversal subcontractor loose row is −90,000', !!(signedRows && signedRows.looseAmount === '\u2212' + '90,000'));
   const p = results.filter(r => r[1]).length; console.log(`browser checks: ${p}/${results.length} passed`);
   ws.close(); chrome.kill(); process.exit(p === results.length ? 0 : 1);
 })().catch(e => { console.error(e); if (chrome) chrome.kill(); process.exit(2); });
