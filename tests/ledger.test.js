@@ -483,6 +483,91 @@ test('screen totals and export skip a server rejection and keep an unsent entry'
   assert.equal(L.entryToCSV(owner, accepted, ctx).includes('مقبول'), true);
 });
 
+const BUILTIN_IDS = ['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__', 'u-1'];
+const BUILTIN_FOREMAN = 'fm-builtin';
+
+function builtinRefusalMap() {
+  const errors = JSON.parse('{"constructor":"رُفض الإرسال","toString":"رُفض الإرسال","valueOf":"رُفض الإرسال","hasOwnProperty":"رُفض الإرسال","__proto__":"رُفض الإرسال","u-1":"رُفض الإرسال"}');
+  assert.equal(Object.hasOwn(errors, '__proto__'), true);
+  return errors;
+}
+
+function builtinEntries(foremanId) {
+  return BUILTIN_IDS.map(id => E({ id, amount: 100, entryType: 'materials', ...(foremanId ? { foremanId } : {}) }));
+}
+
+function builtinAdvances() {
+  return BUILTIN_IDS.map(id => MV({ id, foremanId: BUILTIN_FOREMAN, kind: 'advance', amount: 100 }));
+}
+
+/**
+ * @param {string} csv
+ */
+function custodyIds(csv) {
+  const table = parseForemanCsv(csv);
+  const at = foremanCol(table, 'الرقم');
+  return table.slice(1).map(row => row[at]);
+}
+
+test('countedEntries includes prototype-named ids when they are not refused', () => {
+  const rows = builtinEntries();
+  for (const errors of [{}, JSON.parse('{}')]) {
+    const counted = L.countedEntries(rows, errors);
+    assert.deepEqual(counted.map(e => e.id), BUILTIN_IDS);
+    assert.equal(L.totals(counted).spent, 600);
+  }
+});
+
+test('countedEntries excludes prototype-named ids when they are own-key refusals', () => {
+  const errors = builtinRefusalMap();
+  const rows = builtinEntries().concat([E({ id: 'ok-1', amount: 100, entryType: 'materials' })]);
+  const counted = L.countedEntries(rows, errors);
+  assert.deepEqual(counted.map(e => e.id), ['ok-1']);
+  assert.equal(L.totals(counted).spent, 100);
+});
+
+test('foremanBalance includes prototype-named ids when they are not refused', () => {
+  const advances = builtinAdvances();
+  const expenses = builtinEntries(BUILTIN_FOREMAN);
+  for (const errors of [{}, JSON.parse('{}')]) {
+    const holding = L.foremanBalance(BUILTIN_FOREMAN, advances, [], errors);
+    assert.equal(holding.held, 600);
+    assert.equal(holding.remaining, 600);
+    assert.equal(holding.state, 'holding');
+    const owed = L.foremanBalance(BUILTIN_FOREMAN, [], expenses, errors);
+    assert.equal(owed.held, -600);
+    assert.equal(owed.owedToForeman, 600);
+    assert.equal(owed.state, 'owed');
+  }
+});
+
+test('foremanBalance excludes prototype-named ids when they are own-key refusals', () => {
+  const errors = builtinRefusalMap();
+  const refused = L.foremanBalance(BUILTIN_FOREMAN, builtinAdvances(), [], errors);
+  assert.equal(refused.held, 0);
+  const withLive = builtinAdvances().concat([MV({ id: 'ok-1', foremanId: BUILTIN_FOREMAN, kind: 'advance', amount: 100 })]);
+  assert.equal(L.foremanBalance(BUILTIN_FOREMAN, withLive, [], errors).held, 100);
+});
+
+test('foremanCustodyToCSV includes prototype-named ids when they are not refused', () => {
+  const people = [{ id: BUILTIN_FOREMAN, name: 'حسن' }];
+  const advances = builtinAdvances();
+  const expenses = builtinEntries(BUILTIN_FOREMAN);
+  for (const errors of [{}, JSON.parse('{}')]) {
+    const moveIds = custodyIds(L.foremanCustodyToCSV(people, advances, [], projects, errors));
+    assert.deepEqual(moveIds.slice().sort(), BUILTIN_IDS.slice().sort());
+    const entryIds = custodyIds(L.foremanCustodyToCSV(people, [], expenses, projects, errors));
+    assert.deepEqual(entryIds.slice().sort(), BUILTIN_IDS.slice().sort());
+  }
+});
+
+test('foremanCustodyToCSV excludes prototype-named ids when they are own-key refusals', () => {
+  const errors = builtinRefusalMap();
+  const people = [{ id: BUILTIN_FOREMAN, name: 'حسن' }];
+  const moves = builtinAdvances().concat([MV({ id: 'ok-1', foremanId: BUILTIN_FOREMAN, kind: 'advance', amount: 100 })]);
+  assert.deepEqual(custodyIds(L.foremanCustodyToCSV(people, moves, [], projects, errors)), ['ok-1']);
+});
+
 test('view-all counts the same entries as the screen totals', () => {
   const accepted = E({ id: 'acc', amount: 1000, createdAtDevice: 30, createdAtServer: 5, description: 'مقبول' });
   const pending = E({ id: 'pend', amount: 2000, createdAtDevice: 20, createdAtServer: null, description: 'ينتظر' });
