@@ -828,6 +828,24 @@ let chrome;
     };
   })()`);
   check('r0b S15 login 390: version line inside #login equals sw.js VERSION', !!(loginVersion && loginVersion.width === 390 && loginVersion.inside && loginVersion.visible && !loginVersion.hz && loginVersion.text === 'إصدار التطبيق: ' + loginVersion.app && loginVersion.app === loginVersion.version && loginVersion.version.length > 0));
+  const versionMarkup = await ev(`(() => {
+    const saved = Ledger.APP_VERSION;
+    let text = '';
+    let children = -1;
+    try {
+      Ledger.APP_VERSION = '<i>x</i>';
+      fillAppVersion();
+      const el = document.querySelector('#app-version');
+      text = el ? el.textContent : '';
+      children = el ? el.childElementCount : -1;
+    } finally {
+      Ledger.APP_VERSION = saved;
+      fillAppVersion();
+    }
+    const el = document.querySelector('#app-version');
+    return { text, children, restored: Ledger.APP_VERSION === saved && !!(el && el.textContent === 'إصدار التطبيق: ' + saved && el.childElementCount === 0) };
+  })()`);
+  check('r0b S15 login: <i>x</i> stays text and the version node has no children', !!(versionMarkup && versionMarkup.text === 'إصدار التطبيق: <i>x</i>' && versionMarkup.children === 0 && versionMarkup.restored));
   check('hostile project id is not written into HTML', await ev(`DomSafe.projectButton(${JSON.stringify('"><img src=x onerror=alert(1)>')},'اسم',false)==='' && DomSafe.projectHref('project',${JSON.stringify('"><img src=x onerror=alert(1)>')})==='#projects'`));
   check('rejected sync shows an Arabic error, not لم يُرسل', await ev(`(()=>{const h=SyncStatus.badgeHtml('e1',['e1'],{e1:'رُفض الإرسال'});return h.includes('رُفض الإرسال')&&!h.includes('لم يُرسل')&&h.includes('data-sync="error"')})()`));
   await ev(`document.querySelector('#login-btn').click()`);

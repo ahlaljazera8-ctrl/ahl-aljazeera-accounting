@@ -117,7 +117,7 @@ jobs:
           pass=$(printf '%s\n' "$summary" | sed -n 's/.*browser checks: \([0-9][0-9]*\)\/[0-9][0-9]* passed/\1/p')
           fails=$(grep -c '^FAIL ' "$RUNNER_TEMP/browser.txt" || true)
           echo "browser checks: ${pass:-missing} pass, ${fails:-missing} fail"
-          if [[ "$status" -ne 0 || -z "$pass" || "$fails" != "0" || "$pass" -lt 337 ]]; then
+          if [[ "$status" -ne 0 || -z "$pass" || "$fails" != "0" || "$pass" -lt 338 ]]; then
             exit 1
           fi
 
