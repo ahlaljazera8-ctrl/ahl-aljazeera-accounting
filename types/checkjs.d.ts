@@ -550,6 +550,7 @@ interface LedgerTotals {
   spent: number;
   profit?: number;
   byType: Record<string, number>;
+  returned?: number;
 }
 
 interface PageOpts {
@@ -580,6 +581,7 @@ interface LedgerApi {
   DEFAULT_POLICY: LedgerPolicy;
   MAX_AMOUNT_IQD: number;
   PROJECT_ENTRY_PAGE: number;
+  APP_VERSION: string;
   effect(entry: LedgerEntry): number;
   moveSign(move: ForemanMove | null | undefined): number;
   totals(entries: readonly LedgerEntry[]): LedgerTotals;
