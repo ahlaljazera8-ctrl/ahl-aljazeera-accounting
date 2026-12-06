@@ -20,8 +20,12 @@
     siteSeesOnlyAssigned: true,
   };
 
+  /** @type {ReadonlyMap<string, number>} */
+  const TYPE_SIGN = new Map([['expense', 1], ['materials', 1], ['labour', 1], ['subcontractor', 1], ['clientPayment', 1]]);
   /** @param {LedgerEntry} e */
-  function sign(e) { return e.isReversal ? -1 : 1; }
+  function effect(e) { return (e.isReversal ? -1 : 1) * (TYPE_SIGN.get(String(e.entryType)) ?? 1); }
+  /** @param {ForemanMove | null | undefined} m */
+  function moveSign(m) { return m && m.isReversal ? -1 : 1; }
 
   /** @param {readonly LedgerEntry[]} entries @returns {LedgerTotals} */
   function totals(entries) {
@@ -29,7 +33,7 @@
     /** @type {Record<string, number>} */
     const byType = {};
     for (const e of entries) {
-      const v = /** @type {number} */ (e.amount) * sign(e);
+      const v = /** @type {number} */ (e.amount) * effect(e);
       if (e.direction === 'income') income += v; else expense += v;
       if (e.direction === 'expense') {
         const typeKey = /** @type {string} */ (e.entryType);
@@ -322,7 +326,7 @@
     const name = Object.fromEntries(projects.map(p => [p.id, p.name]));
     const lines = [CSV_COLS.join(',')];
     for (const e of entries) {
-      const r = { ...e, projectName: name[/** @type {string} */ (e.projectId)] || '', signedAmount: /** @type {number} */ (e.amount) * sign(e) };
+      const r = { ...e, projectName: name[/** @type {string} */ (e.projectId)] || '', signedAmount: /** @type {number} */ (e.amount) * effect(e) };
       lines.push(CSV_COLS.map(c => csvCell(/** @type {LedgerEntry} */ (r)[c])).join(','));
     }
     return '\uFEFF' + lines.join('\r\n') + '\r\n'; // BOM so Excel reads Arabic UTF-8
@@ -498,7 +502,7 @@
     }, 0);
     const paid = (entries || []).reduce((sum, row) => {
       if (!row || row.entryType !== 'subcontractor' || row.subcontractId !== subcontractId) return sum;
-      return sum + /** @type {number} */ (row.amount) * sign(row);
+      return sum + /** @type {number} */ (row.amount) * effect(row);
     }, 0);
     const remaining = agreed - paid;
     const ratio = agreed > 0 ? paid / agreed : 0;
@@ -560,7 +564,7 @@
     put('company', 'الشركة', 'أهل الجزيرة');
     put('projectName', 'المشروع', project && project.name ? project.name : '—');
     put('entryType', 'النوع', type ? type.label : '—');
-    put('amount', 'المبلغ', fmt(/** @type {number} */ (row.amount) * sign(row)) + ' د.ع');
+    put('amount', 'المبلغ', fmt(/** @type {number} */ (row.amount) * effect(row)) + ' د.ع');
     put('entryDate', 'تاريخ القيد', row.entryDate || '—');
     put('recordedAt', 'وقت التسجيل', baghdadTime(row.createdAtDevice));
     put('recorder', 'سجّله', displayRecorder(row));
@@ -655,7 +659,7 @@
       return {
         id: entry.id,
         type: entry.isReversal ? ('تصحيح (قيد عكسي) · ' + label) : label,
-        amount: fmt(/** @type {number} */ (entry.amount) * sign(entry)) + ' د.ع',
+        amount: fmt(/** @type {number} */ (entry.amount) * effect(entry)) + ' د.ع',
         entryDate: /** @type {string} */ (entry.entryDate || '—'),
         recorder: displayRecorder(entry),
         party: entry.partyName ? entry.partyName : '—',
@@ -668,9 +672,6 @@
   const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
   const STALE_MS = 10 * 60 * 1000;
-
-  /** @param {ForemanMove | LedgerEntry | null | undefined} row */
-  function rowSign(row) { return row && row.isReversal ? -1 : 1; }
 
   /**
    * @param {string} foremanId
@@ -686,14 +687,14 @@
     let held = 0;
     for (const m of moves || []) {
       if (!live(m) || m.foremanId !== foremanId || typeof m.amount !== 'number' || !Number.isFinite(m.amount)) continue;
-      const signed = m.amount * rowSign(m);
+      const signed = m.amount * moveSign(m);
       if (m.kind === 'advance' || m.kind === 'settle') held += signed;
       else if (m.kind === 'return') held -= signed;
     }
     for (const e of entries || []) {
       if (!live(e) || e.foremanId !== foremanId || e.direction !== 'expense') continue;
       if (typeof e.amount !== 'number' || !Number.isFinite(e.amount)) continue;
-      held -= e.amount * rowSign(e);
+      held -= e.amount * effect(e);
     }
     const remaining = held > 0 ? held : 0;
     const owedToForeman = held < 0 ? -held : 0;
@@ -911,7 +912,7 @@
       if (!live(move) || typeof move.foremanId !== 'string' || !move.foremanId) continue;
       const bucket = move.kind === 'advance' || move.kind === 'settle' || move.kind === 'return' ? move.kind : '';
       const effectSign = bucket === 'return' ? -1 : bucket ? 1 : 0;
-      const money = custodyMoney(move.amount, effectSign, rowSign(move));
+      const money = custodyMoney(move.amount, effectSign, moveSign(move));
       const device = move.createdAtDevice;
       rows.push({
         foremanId: move.foremanId,
@@ -940,7 +941,7 @@
     for (const entry of entries || []) {
       if (!live(entry) || entry.direction !== 'expense' || typeof entry.foremanId !== 'string' || !entry.foremanId) continue;
       const typeInfo = entry.entryType ? ENTRY_TYPES[entry.entryType] : null;
-      const money = custodyMoney(entry.amount, -1, rowSign(entry));
+      const money = custodyMoney(entry.amount, -1, effect(entry));
       const projectId = typeof entry.projectId === 'string' ? entry.projectId : '';
       const device = entry.createdAtDevice;
       rows.push({
@@ -1166,7 +1167,7 @@
     }
   }
 
-  return { ENTRY_TYPES, DEFAULT_POLICY, MAX_AMOUNT_IQD, PROJECT_ENTRY_PAGE, sign, totals, can, canSeeProject, visibleProjects, projectList, entryProjectChoice, nextProjectStatus, visibleEntries,
+  return { ENTRY_TYPES, DEFAULT_POLICY, MAX_AMOUNT_IQD, PROJECT_ENTRY_PAGE, effect, moveSign, totals, can, canSeeProject, visibleProjects, projectList, entryProjectChoice, nextProjectStatus, visibleEntries,
     projectSummary, validateEntry, parseAmount, recorderName, displayRecorder, reversalId, createLedger, makeReversal, toCSV, csvCell, baghdadStamp, CSV_COLS, canExportCSV, canCreateProject, countedEntries, fmt, subcontractBalance,
     baghdadTime, entryExportFields, entryToCSV, projectEntryList, foremanBalance, validateForemanMove, foremanMoveReversal, settleGuard, foremanDeleteBlock, guardedForemanDelete, personProjectDeleteBlock,
     rememberedProjectName, deletedProjectEntries, canExportRejected, rejectedLogoutBlocked, rejectedEntriesToCSV, REJECTED_HEADERS,
