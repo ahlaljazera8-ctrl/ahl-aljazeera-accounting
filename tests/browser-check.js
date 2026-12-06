@@ -811,6 +811,23 @@ let chrome;
   check('login: form shown, ledger hidden', login.email && login.pass && login.btn.includes('دخول') && login.loginHidden === false && login.shellHidden === true);
   check('login: no profit or received text', !/ربح|المقبوض|خسارة/.test(login.text));
   check('login: no horizontal overflow', !login.hz);
+  const loginVersion = await ev(`(async () => {
+    const sw = await (await fetch('sw.js')).text();
+    const version = (sw.match(/const VERSION = '([^']+)'/) || [])[1] || '';
+    const el = document.querySelector('#app-version');
+    const loginEl = document.querySelector('#login');
+    const shell = document.querySelector('#shell');
+    return {
+      text: el ? el.textContent : '',
+      version,
+      app: window.Ledger && Ledger.APP_VERSION,
+      inside: !!(el && loginEl && loginEl.contains(el) && !(shell && shell.contains(el))),
+      visible: !!(el && loginEl && loginEl.hidden === false && el.getClientRects().length > 0),
+      hz: document.documentElement.scrollWidth > innerWidth,
+      width: innerWidth,
+    };
+  })()`);
+  check('r0b S15 login 390: version line inside #login equals sw.js VERSION', !!(loginVersion && loginVersion.width === 390 && loginVersion.inside && loginVersion.visible && !loginVersion.hz && loginVersion.text === 'إصدار التطبيق: ' + loginVersion.app && loginVersion.app === loginVersion.version && loginVersion.version.length > 0));
   check('hostile project id is not written into HTML', await ev(`DomSafe.projectButton(${JSON.stringify('"><img src=x onerror=alert(1)>')},'اسم',false)==='' && DomSafe.projectHref('project',${JSON.stringify('"><img src=x onerror=alert(1)>')})==='#projects'`));
   check('rejected sync shows an Arabic error, not لم يُرسل', await ev(`(()=>{const h=SyncStatus.badgeHtml('e1',['e1'],{e1:'رُفض الإرسال'});return h.includes('رُفض الإرسال')&&!h.includes('لم يُرسل')&&h.includes('data-sync="error"')})()`));
   await ev(`document.querySelector('#login-btn').click()`);
@@ -4385,6 +4402,165 @@ let chrome;
   check('render.js:902 reversal detail amount is −50,000 د.ع', !!(signedRows && signedRows.detail === '\u2212' + '50,000 د.ع'));
   check('render.js:931 reversal subcontractor pay row is −180,000', !!(signedRows && signedRows.pay === '\u2212' + '180,000'));
   check('render.js:933 reversal subcontractor loose row is −90,000', !!(signedRows && signedRows.looseAmount === '\u2212' + '90,000'));
+  async function homeVersion(role) {
+    await go(`${BASE}index.html?role=${role}#home`);
+    await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+    await sleep(300);
+    return ev(`(async () => {
+      const sw = await (await fetch('sw.js')).text();
+      const version = (sw.match(/const VERSION = '([^']+)'/) || [])[1] || '';
+      const home = document.querySelector('#app-version-home');
+      const main = document.querySelector('#main');
+      const loginEl = document.querySelector('#login');
+      return {
+        text: home ? home.textContent : '',
+        version,
+        app: window.Ledger && Ledger.APP_VERSION,
+        last: !!(home && main && main.lastElementChild === home),
+        loginHidden: !!(loginEl && loginEl.hidden === true),
+        hz: document.documentElement.scrollWidth > innerWidth,
+        width: innerWidth,
+        noDialog: !document.querySelector('#confirm-dialog'),
+        error: !!document.querySelector('#render-error'),
+      };
+    })()`);
+  }
+  const versionOk = (info) => !!(info && info.width && info.last && info.loginHidden && info.noDialog && !info.error && !info.hz && info.text === 'إصدار التطبيق: ' + info.app && info.app === info.version && info.version.length > 0);
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  const owner390 = await homeVersion('owner');
+  check('r0b S15 owner home 390: version line is last and equals sw.js VERSION', versionOk(owner390) && owner390.width === 390);
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 700, deviceScaleFactor: 1, mobile: true });
+  const owner320 = await homeVersion('owner');
+  check('r0b S15 owner home 320: version line is last and equals sw.js VERSION', versionOk(owner320) && owner320.width === 320);
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  const site390 = await homeVersion('site');
+  check('r0b S15 site home 390: version line is last and equals sw.js VERSION', versionOk(site390) && site390.width === 390);
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 700, deviceScaleFactor: 1, mobile: true });
+  const site320 = await homeVersion('site');
+  check('r0b S15 site home 320: version line is last and equals sw.js VERSION', versionOk(site320) && site320.width === 320);
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await go(`${BASE}index.html?role=owner#home`);
+  await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+  await sleep(300);
+  const versionNav = await ev(`(async () => {
+    location.hash = '#home';
+    render();
+    const beforeEl = document.querySelector('#app-version-home');
+    const before = beforeEl ? beforeEl.textContent : '';
+    location.hash = '#projects';
+    dispatchEvent(new HashChangeEvent('hashchange'));
+    const away = !!document.querySelector('#app-version-home');
+    location.hash = '#home';
+    dispatchEvent(new HashChangeEvent('hashchange'));
+    const home = document.querySelector('#app-version-home');
+    const main = document.querySelector('#main');
+    return {
+      before,
+      away,
+      text: home ? home.textContent : '',
+      last: !!(home && main && main.lastElementChild === home),
+      app: window.Ledger && Ledger.APP_VERSION,
+      error: !!document.querySelector('#render-error'),
+    };
+  })()`);
+  check('r0b S15 home re-render: version line returns after leaving home', !!(versionNav && !versionNav.away && !versionNav.error && versionNav.last && versionNav.before === versionNav.text && versionNav.text === 'إصدار التطبيق: ' + versionNav.app && versionNav.app.length > 0));
+  await go(`${BASE}index.html?role=site#home`);
+  await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+  await sleep(300);
+  const guard447 = await ev(`(async () => {
+    const prev = get(K.entries, []);
+    const now = Date.now();
+    function entry(id, entryType, amount, extra) {
+      return Object.assign({
+        id, projectId: 'p-school', direction: 'expense', entryType, amount, currency: 'IQD',
+        entryDate: '2026-12-06', description: id, partyName: '', isReversal: false,
+        createdAtDevice: now, createdAtServer: now, createdBy: 'u-ahmed', createdByName: 'أحمد', deviceId: 'r0b',
+      }, extra || {});
+    }
+    const unknown = entry('r0b-447-unknown', 'zzzNotAType', 1000, { createdAtDevice: now + 1 });
+    const ret = entry('r0b-447-return', 'materialReturn', 200000, { createdAtDevice: now + 2 });
+    const rev = entry('r0b-447-rev', 'materialReturn', 200000, { createdAtDevice: now + 3, isReversal: true, reversesEntryId: 'r0b-447-return', reversalReason: 'r0b' });
+    await set(K.entries, prev.concat([unknown, ret, rev]));
+    const dash = '\\u2014';
+    const prefix = 'تصحيح (قيد عكسي) · ' + dash;
+    location.hash = '#home';
+    render();
+    const home = document.querySelector('#main');
+    const homeHtml = home.innerHTML;
+    const homeText = home.innerText;
+    const homeError = !!home.querySelector('#render-error');
+    function detail(id) {
+      location.hash = '#detail/' + id;
+      render();
+      const box = document.querySelector('#main');
+      const row = [...box.querySelectorAll('.kv')].find(el => ((el.querySelector('span') || {}).textContent || '') === 'النوع');
+      return {
+        type: row && row.querySelector('b') ? row.querySelector('b').textContent : '',
+        error: !!box.querySelector('#render-error'),
+        html: box.innerHTML,
+      };
+    }
+    const dUnknown = detail('r0b-447-unknown');
+    const dReturn = detail('r0b-447-return');
+    const dRev = detail('r0b-447-rev');
+    location.hash = '#project/p-school';
+    render();
+    const project = document.querySelector('#main');
+    const projectHtml = project.innerHTML;
+    const projectText = project.innerText;
+    const projectError = !!project.querySelector('#render-error');
+    await set(K.entries, prev);
+    render();
+    return {
+      homeError,
+      homeDash: homeText.indexOf(dash) >= 0,
+      homePrefix: homeText.indexOf(prefix) >= 0,
+      noRawHome: homeHtml.indexOf('materialReturn') < 0 && homeHtml.indexOf('zzzNotAType') < 0,
+      dUnknown: dUnknown.type === dash && !dUnknown.error && dUnknown.html.indexOf('zzzNotAType') < 0,
+      dReturn: dReturn.type === dash && !dReturn.error && dReturn.html.indexOf('materialReturn') < 0,
+      dRev: dRev.type === prefix && !dRev.error && dRev.html.indexOf('materialReturn') < 0,
+      projectOk: !projectError && projectText.indexOf('آخر القيود') >= 0 && projectText.indexOf(prefix) >= 0 && projectHtml.indexOf('materialReturn') < 0 && projectHtml.indexOf('zzzNotAType') < 0,
+    };
+  })()`);
+  check('r0b guard 447: unknown and materialReturn rows render with an em dash', !!(guard447 && !guard447.homeError && guard447.homeDash && guard447.homePrefix && guard447.noRawHome && guard447.dUnknown && guard447.dReturn && guard447.dRev && guard447.projectOk));
+  await go(`${BASE}index.html?role=site#project/p-school`);
+  await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+  await sleep(300);
+  const guard819 = await ev(`(async () => {
+    function materials() {
+      const row = [...document.querySelectorAll('#main .kv')].find(el => ((el.querySelector(':scope > span') || {}).textContent || '') === 'مواد');
+      const num = row && row.querySelector('b.num');
+      if (!num) return null;
+      return Number(String(num.textContent).replace(/,/g, '').replace('\\u2212', '-'));
+    }
+    location.hash = '#project/p-school';
+    render();
+    const before = materials();
+    const prev = get(K.entries, []);
+    const now = Date.now();
+    function entry(id, entryType, amount) {
+      return {
+        id, projectId: 'p-school', direction: 'expense', entryType, amount, currency: 'IQD',
+        entryDate: '2026-12-06', description: id, partyName: '', isReversal: false,
+        createdAtDevice: now + amount, createdAtServer: now + amount, createdBy: 'u-ahmed', createdByName: 'أحمد', deviceId: 'r0b',
+      };
+    }
+    await set(K.entries, prev.concat([
+      entry('r0b-819-buy', 'materials', 1000000),
+      entry('r0b-819-return', 'materialReturn', 200000),
+      entry('r0b-819-unknown', 'zzzNotAType819', 1000),
+    ]));
+    render();
+    const after = materials();
+    const main = document.querySelector('#main');
+    const html = main.innerHTML;
+    const labels = [...main.querySelectorAll('.kv > span')].map(el => el.textContent);
+    const error = !!main.querySelector('#render-error');
+    await set(K.entries, prev);
+    render();
+    return { before, after, delta: after == null || before == null ? null : after - before, error, raw: html.indexOf('materialReturn') >= 0 || html.indexOf('zzzNotAType819') >= 0, extraReturn: labels.indexOf('materialReturn') >= 0, hasDash: labels.indexOf('\\u2014') >= 0, hasMaterials: labels.indexOf('مواد') >= 0 };
+  })()`);
+  check('r0b guard 819: materials rises by 800,000 and the raw key stays out of the card', !!(guard819 && guard819.before != null && guard819.delta === 800000 && !guard819.error && !guard819.raw && !guard819.extraReturn && guard819.hasDash && guard819.hasMaterials));
   const p = results.filter(r => r[1]).length; console.log(`browser checks: ${p}/${results.length} passed`);
   ws.close(); chrome.kill(); process.exit(p === results.length ? 0 : 1);
 })().catch(e => { console.error(e); if (chrome) chrome.kill(); process.exit(2); });
