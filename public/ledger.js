@@ -26,7 +26,7 @@
   function effect(e) { return (e.isReversal ? -1 : 1) * (TYPE_SIGN.get(String(e.entryType)) ?? 1); }
   /** @param {ForemanMove | null | undefined} m */
   function moveSign(m) { return m && m.isReversal ? -1 : 1; }
-  const APP_VERSION = 'aj-p0-v99';
+  const APP_VERSION = 'aj-p0-v100';
 
   /** @param {readonly LedgerEntry[]} entries @returns {LedgerTotals} */
   function totals(entries) {
@@ -353,7 +353,7 @@
    */
   function countedEntries(entries, errors) {
     const err = errors || {};
-    return (entries || []).filter(e => e && e.id && !err[/** @type {string} */ (e.id)]);
+    return (entries || []).filter(e => e && e.id && !(Object.hasOwn(err, /** @type {string} */ (e.id)) && err[/** @type {string} */ (e.id)]));
   }
 
   const REJECTED_HEADERS = [
@@ -693,7 +693,7 @@
   function foremanBalance(foremanId, moves, entries, errors) {
     const err = errors || {};
     /** @param {{ id?: string } | null | undefined} row */
-    const live = row => !!(row && row.id && !err[row.id]);
+    const live = row => !!(row && row.id && !(Object.hasOwn(err, row.id) && err[row.id]));
     let held = 0;
     for (const m of moves || []) {
       if (!live(m) || m.foremanId !== foremanId || typeof m.amount !== 'number' || !Number.isFinite(m.amount)) continue;
@@ -900,7 +900,7 @@
   function foremanCustodyRows(foremen, moves, entries, projects, errors) {
     const err = errors || {};
     /** @param {{ id?: string } | null | undefined} row */
-    const live = row => !!(row && row.id && !err[row.id]);
+    const live = row => !!(row && row.id && !(Object.hasOwn(err, row.id) && err[row.id]));
     /** @type {Map<string, string>} */
     const foremanNames = new Map();
     /** @type {string[]} */
