@@ -29,6 +29,7 @@ try {
 
 /**
  * @param {Record<string, unknown>} [extra]
+ * @returns {any}
  */
 function purchase(extra) {
   return {
@@ -49,6 +50,7 @@ function purchase(extra) {
 
 /**
  * @param {Record<string, unknown>} [extra]
+ * @returns {any}
  */
 function validReturn(extra) {
   return {
@@ -157,7 +159,7 @@ test('flag on: label, empty errors, and the same totals CSV and balance without 
   const moves = [{ id: 'adv', foremanId: 'f1', kind: 'advance', amount: 500, isReversal: false }];
   assert.deepStrictEqual(plain(api.totals([buy])), plain(L.totals([buy])));
   assert.equal(api.toCSV([buy], listed), L.toCSV([buy], listed));
-  assert.deepStrictEqual(plain(api.foremanBalance('f1', moves, [buy], {})), plain(L.foremanBalance('f1', moves, [buy], {})));
+  assert.deepStrictEqual(plain(api.foremanBalance('f1', /** @type {any} */ (moves), [buy], {})), plain(L.foremanBalance('f1', /** @type {any} */ (moves), [buy], {})));
 });
 
 test('C1c cap, refused row, reversed return, unclamped remainder, and a toString id', () => {

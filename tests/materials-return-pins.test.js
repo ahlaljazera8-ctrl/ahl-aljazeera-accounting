@@ -7,8 +7,10 @@ const harness = require('./helpers/ledger-returns-on.js');
 const plain = value => structuredClone(value);
 const Off = require('../public/ledger.js');
 const On = harness.installInRequireCache();
-globalThis.Ledger = On;
-globalThis.DomSafe = require('../public/dom-safe.js');
+/** @type {any} */
+const g = globalThis;
+g.Ledger = On;
+g.DomSafe = require('../public/dom-safe.js');
 
 const ProjectExport = require('../public/project-export.js');
 
@@ -87,6 +89,7 @@ function csvTable(csv) {
  * @param {readonly Record<string, unknown>[]} entries
  * @param {readonly Record<string, unknown>[]} [foremen]
  * @param {readonly Record<string, unknown>[]} [foremanMoves]
+ * @returns {any}
  */
 function exportInput(entries, foremen, foremanMoves) {
   return {
@@ -172,7 +175,7 @@ test('foreman card spent is 800,000 with no minus', () => {
     outbox: [],
     syncErrors: {},
   };
-  globalThis.K = {
+  g.K = {
     foremen: 'foremen',
     foremanMoves: 'foremanMoves',
     entries: 'entries',
@@ -180,16 +183,16 @@ test('foreman card spent is 800,000 with no minus', () => {
     outbox: 'outbox',
     syncErrors: 'syncErrors',
   };
-  globalThis.get = (key, fallback) => (Object.prototype.hasOwnProperty.call(store, key) ? store[key] : fallback);
-  globalThis.set = (key, value) => {
+  g.get = (key, fallback) => (Object.prototype.hasOwnProperty.call(store, key) ? store[key] : fallback);
+  g.set = (key, value) => {
     store[key] = value;
     return Promise.resolve();
   };
-  globalThis.me = () => owner;
-  globalThis.uuid = () => 'pin';
-  globalThis.today = () => '2026-12-06';
-  globalThis.deviceId = 'phone';
-  globalThis.demoRole = () => '';
+  g.me = () => owner;
+  g.uuid = () => 'pin';
+  g.today = () => '2026-12-06';
+  g.deviceId = 'phone';
+  g.demoRole = () => '';
   const UI = require('../public/foremen.js');
   const views = {};
   UI.install({

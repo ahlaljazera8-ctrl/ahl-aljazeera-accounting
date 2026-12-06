@@ -4,6 +4,7 @@
   else root.Ledger = factory();
 })(typeof self !== 'undefined' ? self : /** @type {Window} */ (/** @type {unknown} */ (this)), /** @returns {LedgerApi} */ function () {
   'use strict';
+  const RETURNS_ON = false;
   // data-model.md §2: expense, materials, labour, subcontractor, clientPayment.
   /** @type {Record<string, EntryTypeInfo>} */
   const ENTRY_TYPES = {
@@ -12,6 +13,7 @@
     labour:        { label: 'عمالة/سلفة',  direction: 'expense' },
     subcontractor: { label: 'مقاول',       direction: 'expense' },
     clientPayment: { label: 'دفعة عميل',   direction: 'income'  },
+    ...(RETURNS_ON ? { materialReturn: { label: 'مرتجع مواد', direction: 'expense' } } : {}),
   };
   // data-model.md §4 (2026-10-30): site may record client payments, reverse only its own entries, and see assigned projects.
   const DEFAULT_POLICY = {
@@ -26,11 +28,11 @@
   function effect(e) { return (e.isReversal ? -1 : 1) * (TYPE_SIGN.get(String(e.entryType)) ?? 1); }
   /** @param {ForemanMove | null | undefined} m */
   function moveSign(m) { return m && m.isReversal ? -1 : 1; }
-  const APP_VERSION = 'aj-p0-v100';
+  const APP_VERSION = 'aj-p0-v101';
 
   /** @param {readonly LedgerEntry[]} entries @returns {LedgerTotals} */
   function totals(entries) {
-    let income = 0, expense = 0, returned = 0;
+    let income = 0, expense = 0, returned = 0, purchases = 0;
     let sawReturn = false;
     /** @type {Record<string, number>} */
     const byType = {};
@@ -45,11 +47,16 @@
           sawReturn = true;
           returned += -v;
         }
+        if (rawKey === 'materials') purchases += v;
       }
     }
     /** @type {LedgerTotals} */
     const out = { received: income, spent: expense, profit: income - expense, byType };
-    if (sawReturn) out.returned = returned;
+    if (sawReturn) {
+      out.returned = returned;
+      out.purchases = purchases;
+      out.net = purchases - returned;
+    }
     return out;
   }
 
@@ -209,6 +216,209 @@
     return typeof name === 'string' && name.length > 0 ? name : '—';
   }
 
+  const RETURN_COPY_KEYS = /** @type {readonly (keyof LedgerEntry)[]} */ ([
+    'returnsEntryId', 'refundTo', 'returnReason', 'returnQty', 'foremanId',
+  ]);
+  const RETURN_DESTS = ['owner', 'foreman', 'vendorCredit'];
+
+  /**
+   * A missing field equals a missing field.
+   * @param {LedgerEntry} orig
+   * @param {LedgerEntry} entry
+   */
+  function returnFieldsMatch(orig, entry) {
+    for (const key of RETURN_COPY_KEYS) {
+      const left = orig[key];
+      const right = entry[key];
+      if (left === undefined && right === undefined) continue;
+      if (left !== right) return false;
+    }
+    return true;
+  }
+
+  /**
+   * @param {unknown} value
+   * @returns {value is string}
+   */
+  function isLedgerDay(value) {
+    return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  }
+
+  /**
+   * Counted expense returns that are not reversals and have no counted reversal.
+   * countedEntries is the only refusal filter, so a built-in id still counts.
+   * @param {readonly LedgerEntry[] | null | undefined} entries
+   * @param {Record<string, unknown> | null | undefined} [errors]
+   * @returns {LedgerEntry[]}
+   */
+  function liveReturnRows(entries, errors) {
+    const counted = countedEntries(entries, errors);
+    /** @type {Set<string>} */
+    const reversed = new Set();
+    for (const row of counted) {
+      if (row.isReversal === true && typeof row.reversesEntryId === 'string' && row.reversesEntryId) reversed.add(row.reversesEntryId);
+    }
+    return counted.filter(row => {
+      const id = row.id;
+      return row.entryType === 'materialReturn'
+        && row.isReversal !== true
+        && row.direction === 'expense'
+        && typeof id === 'string'
+        && !reversed.has(id);
+    });
+  }
+
+  /**
+   * @param {string | undefined} purchaseId
+   * @param {readonly LedgerEntry[] | null | undefined} entries
+   * @param {Record<string, unknown> | null | undefined} [errors]
+   * @returns {LedgerEntry[]}
+   */
+  function liveReturnsOf(purchaseId, entries, errors) {
+    return liveReturnRows(entries, errors).filter(row => row.returnsEntryId === purchaseId);
+  }
+
+  /**
+   * @param {LedgerEntry} purchase
+   * @param {readonly LedgerEntry[] | null | undefined} entries
+   * @param {Record<string, unknown> | null | undefined} [errors]
+   * @returns {number}
+   */
+  function returnableLeft(purchase, entries, errors) {
+    let sum = 0;
+    for (const row of liveReturnsOf(purchase.id, entries, errors)) {
+      if (typeof row.amount === 'number' && Number.isFinite(row.amount)) sum += row.amount;
+    }
+    const amount = typeof purchase.amount === 'number' && Number.isFinite(purchase.amount) ? purchase.amount : 0;
+    return amount - sum;
+  }
+
+  /**
+   * @param {LedgerEntry | null | undefined} purchase
+   * @returns {string}
+   */
+  function returnForemanDefault(purchase) {
+    const id = purchase && purchase.foremanId;
+    return typeof id === 'string' && id !== '' ? id : '';
+  }
+
+  /**
+   * @param {LedgerEntry} purchase
+   * @param {MakeReturnCtx} ctx
+   * @returns {LedgerEntry}
+   */
+  function makeReturn(purchase, ctx) {
+    const reason = typeof ctx.reason === 'string' ? ctx.reason.trim() : '';
+    /** @type {LedgerEntry} */
+    const row = {
+      id: ctx.id,
+      projectId: purchase.projectId,
+      direction: 'expense',
+      entryType: 'materialReturn',
+      amount: ctx.amount,
+      currency: 'IQD',
+      entryDate: ctx.entryDate,
+      description: '',
+      partyName: purchase.partyName || '',
+      isReversal: false,
+      returnsEntryId: purchase.id,
+      refundTo: ctx.refundTo,
+      returnReason: reason,
+      createdAtDevice: ctx.now,
+      createdAtServer: null,
+      createdBy: ctx.user.uid,
+      deviceId: ctx.deviceId,
+    };
+    if (ctx.qty !== undefined) row.returnQty = ctx.qty;
+    if (ctx.refundTo === 'foreman' && typeof ctx.foremanId === 'string' && ctx.foremanId) row.foremanId = ctx.foremanId;
+    const name = recorderName(ctx.user);
+    if (name) row.createdByName = name;
+    return row;
+  }
+
+  /**
+   * @param {readonly LedgerEntry[] | null | undefined} entries
+   * @param {Record<string, unknown> | null | undefined} [errors]
+   * @returns {VendorCreditGroup[]}
+   */
+  function vendorCredit(entries, errors) {
+    /** @type {Map<string, VendorCreditGroup>} */
+    const named = new Map();
+    /** @type {VendorCreditGroup[]} */
+    const out = [];
+    for (const row of liveReturnRows(entries, errors)) {
+      if (row.refundTo !== 'vendorCredit') continue;
+      const vendor = typeof row.partyName === 'string' ? row.partyName.trim() : '';
+      const amount = typeof row.amount === 'number' && Number.isFinite(row.amount) ? row.amount : 0;
+      const id = /** @type {string} */ (row.id);
+      if (!vendor) {
+        out.push({ vendor: '', total: amount, returnIds: [id] });
+        continue;
+      }
+      let group = named.get(vendor);
+      if (!group) {
+        group = { vendor, total: 0, returnIds: [] };
+        named.set(vendor, group);
+        out.push(group);
+      }
+      group.total += amount;
+      group.returnIds.push(id);
+    }
+    return out;
+  }
+
+  /**
+   * @param {LedgerEntry} entry
+   * @returns {boolean}
+   */
+  function hasReturnFields(entry) {
+    return entry.returnsEntryId !== undefined
+      || entry.refundTo !== undefined
+      || entry.returnReason !== undefined
+      || entry.returnQty !== undefined;
+  }
+
+  /**
+   * @param {LedgerEntry} entry
+   * @param {ValidateCtx} ctx
+   * @param {readonly LedgerEntry[]} ledger
+   * @param {string[]} errs
+   */
+  function validateMaterialReturn(entry, ctx, ledger, errs) {
+    const user = ctx.user;
+    if (!user || user.role !== 'owner') errs.push('RETURN_OWNER_ONLY');
+    const link = entry.returnsEntryId;
+    if (typeof link !== 'string') errs.push('RETURN_LINK_REQUIRED');
+    else {
+      const original = ledger.find(row => row.id === link);
+      if (!original) errs.push('RETURN_ORIGINAL_NOT_FOUND');
+      else if (original.entryType !== 'materials' || original.isReversal === true) errs.push('RETURN_ORIGINAL_NOT_MATERIALS');
+      else {
+        const errors = ctx.errors;
+        if (countedEntries(ledger, errors).some(row => row.isReversal === true && row.reversesEntryId === original.id)) errs.push('RETURN_ORIGINAL_REVERSED');
+        if (entry.projectId !== original.projectId) errs.push('RETURN_PROJECT_MISMATCH');
+        if (typeof entry.amount === 'number' && entry.amount > returnableLeft(original, ledger, errors)) errs.push('RETURN_OVER_CAP');
+        if (isLedgerDay(entry.entryDate) && isLedgerDay(original.entryDate) && entry.entryDate < original.entryDate) errs.push('RETURN_DATE_BEFORE_PURCHASE');
+        if (entry.refundTo === 'vendorCredit') {
+          const vendor = original.partyName;
+          if (typeof vendor !== 'string' || vendor.trim() === '') errs.push('RETURN_VENDOR_NAME_REQUIRED');
+          else if (entry.partyName !== vendor) errs.push('RETURN_VENDOR_NAME_MISMATCH');
+        }
+      }
+    }
+    const reason = entry.returnReason;
+    if (typeof reason !== 'string' || reason.trim() === '') errs.push('RETURN_REASON_REQUIRED');
+    else if (reason.length > 500) errs.push('RETURN_REASON_TOO_LONG');
+    if (entry.returnQty !== undefined) {
+      const qty = entry.returnQty;
+      if (typeof qty !== 'number' || !Number.isSafeInteger(qty) || qty <= 0) errs.push('RETURN_QTY_INVALID');
+    }
+    if (!RETURN_DESTS.includes(/** @type {string} */ (entry.refundTo))) errs.push('RETURN_DEST_INVALID');
+    else if (entry.refundTo === 'foreman') {
+      if (typeof entry.foremanId !== 'string' || entry.foremanId === '') errs.push('RETURN_FOREMAN_REQUIRED');
+    } else if (entry.foremanId != null && entry.foremanId !== '') errs.push('RETURN_FOREMAN_FORBIDDEN');
+  }
+
   /**
    * @param {LedgerEntry} entry
    * @param {ValidateCtx} ctx
@@ -268,9 +478,16 @@
         if (ledger.some(e => e.isReversal && e.reversesEntryId === orig.id)) errs.push('القيد معكوس مسبقاً');
         for (const k of /** @type {readonly (keyof LedgerEntry)[]} */ (['projectId', 'direction', 'entryType', 'amount'])) if (orig[k] !== entry[k]) errs.push('قيد العكس يجب أن ينسخ ' + k);
         if (user && user.role === 'site' && !(policy.siteCanReverseOwn && orig.createdBy === user.uid)) errs.push('العكس غير مسموح');
+        if (orig.entryType === 'materials' && liveReturnsOf(orig.id, ledger, ctx.errors).length > 0) errs.push('PURCHASE_HAS_LIVE_RETURN');
+        if (orig.entryType === 'materialReturn') {
+          if (!user || user.role !== 'owner') errs.push('RETURN_OWNER_ONLY');
+          if (!returnFieldsMatch(orig, entry)) errs.push('REVERSAL_RETURN_FIELD_MISMATCH');
+        }
       }
       if (!entry.reversalReason) errs.push('سبب التصحيح مطلوب');
     } else if ('reversesEntryId' in entry || 'reversalReason' in entry) errs.push('حقول العكس فقط لقيد العكس');
+    if (entry.entryType === 'materialReturn' && entry.isReversal !== true) validateMaterialReturn(entry, ctx, ledger, errs);
+    else if (entry.entryType !== 'materialReturn' && hasReturnFields(entry)) errs.push('RETURN_FIELDS_ON_OTHER_TYPE');
     if ('syncState' in entry) errs.push('syncState لا يُخزَّن');
     return errs;
   }
@@ -314,6 +531,12 @@
       createdAtDevice: now, createdAtServer: null, createdBy: user.uid, deviceId };
     if (typeof orig.subcontractId === 'string' && orig.subcontractId) row.subcontractId = orig.subcontractId;
     if (typeof orig.foremanId === 'string' && orig.foremanId) row.foremanId = orig.foremanId;
+    if (orig.entryType === 'materialReturn') {
+      if (typeof orig.returnsEntryId === 'string' && orig.returnsEntryId) row.returnsEntryId = orig.returnsEntryId;
+      if (typeof orig.refundTo === 'string' && orig.refundTo) row.refundTo = orig.refundTo;
+      if (typeof orig.returnReason === 'string' && orig.returnReason) row.returnReason = orig.returnReason;
+      if (typeof orig.returnQty === 'number') row.returnQty = orig.returnQty;
+    }
     const name = recorderName(user);
     if (name) row.createdByName = name;
     return row;
@@ -1181,5 +1404,5 @@
     projectSummary, validateEntry, parseAmount, recorderName, displayRecorder, reversalId, createLedger, makeReversal, toCSV, csvCell, baghdadStamp, CSV_COLS, canExportCSV, canCreateProject, countedEntries, fmt, subcontractBalance,
     baghdadTime, entryExportFields, entryToCSV, projectEntryList, foremanBalance, validateForemanMove, foremanMoveReversal, settleGuard, foremanDeleteBlock, guardedForemanDelete, personProjectDeleteBlock,
     rememberedProjectName, deletedProjectEntries, canExportRejected, rejectedLogoutBlocked, rejectedEntriesToCSV, REJECTED_HEADERS,
-    FOREMAN_CUSTODY_COLS, FOREMAN_SUMMARY_COLS, foremanCustodyToCSV, foremanSummaryToCSV, westernDigits, APP_VERSION };
+    FOREMAN_CUSTODY_COLS, FOREMAN_SUMMARY_COLS, foremanCustodyToCSV, foremanSummaryToCSV, westernDigits, APP_VERSION, RETURNS_ON, makeReturn, returnableLeft, returnForemanDefault, vendorCredit };
 });
