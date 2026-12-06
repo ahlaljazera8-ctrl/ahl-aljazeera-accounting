@@ -26,7 +26,7 @@
   function effect(e) { return (e.isReversal ? -1 : 1) * (TYPE_SIGN.get(String(e.entryType)) ?? 1); }
   /** @param {ForemanMove | null | undefined} m */
   function moveSign(m) { return m && m.isReversal ? -1 : 1; }
-  const APP_VERSION = 'aj-p0-v98';
+  const APP_VERSION = 'aj-p0-v99';
 
   /** @param {readonly LedgerEntry[]} entries @returns {LedgerTotals} */
   function totals(entries) {
@@ -664,7 +664,7 @@
     for (const e of visible) if (e.isReversal && e.reversesEntryId) reversed.add(e.reversesEntryId);
     const rows = visible.slice(0, pageLimit(opts)).map(entry => {
       const type = ENTRY_TYPES[/** @type {string} */ (entry.entryType)];
-      const label = type ? type.label : '—';
+      const label = Object.hasOwn(ENTRY_TYPES, /** @type {string} */ (entry.entryType)) ? type.label : '—';
       const reversalStatus = entry.isReversal ? 'قيد عكسي' : (reversed.has(entry.id) ? 'معكوس' : '');
       return {
         id: entry.id,
