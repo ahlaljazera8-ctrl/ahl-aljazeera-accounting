@@ -669,7 +669,7 @@
     let unlinked = 0;
     for (const entry of Ledger.countedEntries(entries || [], syncErrors || {})) {
       if (!entry || entry.entryType !== 'subcontractor' || entry.projectId !== filter.projectId) continue;
-      const amount = Ledger.sign(entry) * counted(entry.amount);
+      const amount = Ledger.effect(entry) * counted(entry.amount);
       if (entry.subcontractId) oldPaid += amount;
       else unlinked += amount;
     }

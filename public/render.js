@@ -608,7 +608,7 @@ function entryRow(e, u, all) {
   const clip = receiptClip(e.id);
   return `<div class="entry"><a class="entry-open" href="${entryHref(e.id)}"><div class="meta"><span>${esc(typeLabel(e))}</span><small>${esc(e.description)} · ${esc(e.entryDate)}</small><small>${esc(L.displayRecorder(e))}</small>
     ${badge}${clip}${reversed ? '<small>معكوس</small>' : ''}</div>
-    <span class="num ${cls}">${L.fmt(/** @type {number} */ (e.amount) * L.sign(e))}</span></a>
+    <span class="num ${cls}">${L.fmt(/** @type {number} */ (e.amount) * L.effect(e))}</span></a>
     ${canRev ? `<button type="button" class="mini" data-rev="${esc(e.id)}">عكس</button>` : ''}</div>`;
 }
 
@@ -899,7 +899,7 @@ const views = {
         : '');
     return `${back}<div class="card">
       <div class="kv"><span>النوع</span><b>${esc(typeLabel(e))}</b></div>
-      <div class="kv"><span>المبلغ</span><b class="num ${cls}">${L.fmt(/** @type {number} */ (e.amount) * L.sign(e))} د.ع</b></div>
+      <div class="kv"><span>المبلغ</span><b class="num ${cls}">${L.fmt(/** @type {number} */ (e.amount) * L.effect(e))} د.ع</b></div>
       <div class="kv"><span>المشروع</span><b>${esc(project ? project.name : '—')}</b></div>
       <div class="kv"><span>التاريخ</span><b>${esc(e.entryDate || '—')}</b></div>
       <div class="kv"><span>الوصف</span><b>${esc(e.description || '—')}</b></div>
@@ -928,9 +928,9 @@ const views = {
     const terms = (get(K.terms, {}) || {})[sub.id];
     const original = terms && Number.isInteger(terms.originalAmount) ? money(terms.originalAmount) : '<b>غير متاح</b>';
     const amRows = amendmentsOf(sub.id).map(/** @param {any} a */ a => `<div class="kv"><span><span class="num">${esc(a.date)}</span> ${esc(a.note)}</span><b class="num">+${L.fmt(a.amount)}</b></div>`).join('') || '<div class="note">لا ملاحق.</div>';
-    const payRows = entries.filter(e => e.entryType === 'subcontractor' && e.subcontractId === sub.id).slice().sort((a, b) => /** @type {string} */ (a.entryDate) < /** @type {string} */ (b.entryDate) ? -1 : 1).map(e => `<div class="kv"><span><span class="num">${esc(e.entryDate)}</span> ${esc(e.description || '—')}</span><b class="num">${L.fmt(/** @type {number} */ (e.amount) * L.sign(e))}</b></div>`).join('') || '<div class="note">لا دفعات.</div>';
+    const payRows = entries.filter(e => e.entryType === 'subcontractor' && e.subcontractId === sub.id).slice().sort((a, b) => /** @type {string} */ (a.entryDate) < /** @type {string} */ (b.entryDate) ? -1 : 1).map(e => `<div class="kv"><span><span class="num">${esc(e.entryDate)}</span> ${esc(e.description || '—')}</span><b class="num">${L.fmt(/** @type {number} */ (e.amount) * L.effect(e))}</b></div>`).join('') || '<div class="note">لا دفعات.</div>';
     const loose = entries.filter(e => e.entryType === 'subcontractor' && !e.subcontractId);
-    const looseRows = loose.map(e => `<div class="entry"><div class="meta"><span>${esc(e.description || '—')}</span><small class="num">${esc(e.entryDate)}</small></div><span class="pill">غير مرتبط</span><b class="num">${L.fmt(/** @type {number} */ (e.amount) * L.sign(e))}</b></div>`).join('') || '<div class="note">لا قيود سابقة بلا عقد.</div>';
+    const looseRows = loose.map(e => `<div class="entry"><div class="meta"><span>${esc(e.description || '—')}</span><small class="num">${esc(e.entryDate)}</small></div><span class="pill">غير مرتبط</span><b class="num">${L.fmt(/** @type {number} */ (e.amount) * L.effect(e))}</b></div>`).join('') || '<div class="note">لا قيود سابقة بلا عقد.</div>';
     const syncNote = (get(K.syncErrors, {}) || {})[sub.id] || (get(K.outbox, []).includes(sub.id) ? 'لم يُرسل' : '');
     return `<button type="button" class="mini" id="back-sub">رجوع</button>
       <div class="card">

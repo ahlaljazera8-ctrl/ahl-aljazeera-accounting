@@ -580,7 +580,8 @@ interface LedgerApi {
   DEFAULT_POLICY: LedgerPolicy;
   MAX_AMOUNT_IQD: number;
   PROJECT_ENTRY_PAGE: number;
-  sign(entry: LedgerEntry): number;
+  effect(entry: LedgerEntry): number;
+  moveSign(move: ForemanMove | null | undefined): number;
   totals(entries: readonly LedgerEntry[]): LedgerTotals;
   can(user: LedgerUser | null | undefined, action: string): boolean;
   canSeeProject(user: LedgerUser, project: LedgerProject, policy?: LedgerPolicy): boolean;

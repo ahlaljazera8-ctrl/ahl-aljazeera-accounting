@@ -200,7 +200,7 @@
         typeKey: text(entry.entryType),
         qty: null,
         amount,
-        signedAmount: (amount || 0) * Ledger.sign(entry),
+        signedAmount: (amount || 0) * Ledger.effect(entry),
         dueEffect: 0,
         bucket,
         description: text(entry.description),
@@ -550,7 +550,7 @@
     for (const entry of ctx.counted) {
       if (entry.direction !== 'expense' || typeof entry.foremanId !== 'string' || !entry.foremanId) continue;
       const amount = typeof entry.amount === 'number' && Number.isFinite(entry.amount) ? entry.amount : 0;
-      const signed = amount * (entry.isReversal ? -1 : 1);
+      const signed = amount * Ledger.effect(entry);
       spentHere.set(entry.foremanId, (spentHere.get(entry.foremanId) || 0) + signed);
     }
     /** @type {Set<string>} */

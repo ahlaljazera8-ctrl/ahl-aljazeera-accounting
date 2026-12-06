@@ -116,12 +116,12 @@
     for (const move of moveRows) {
       if (!move || !move.id || errors[move.id] || move.foremanId !== foremanId || move.kind !== 'advance') continue;
       if (typeof move.amount !== 'number' || !Number.isFinite(move.amount)) continue;
-      advances += move.amount * (move.isReversal ? -1 : 1);
+      advances += move.amount * Ledger.moveSign(move);
     }
     for (const row of entryRows) {
       if (!row || !row.id || errors[row.id] || row.foremanId !== foremanId || row.direction !== 'expense') continue;
       if (typeof row.amount !== 'number' || !Number.isFinite(row.amount)) continue;
-      spent += row.amount * (row.isReversal ? -1 : 1);
+      spent += row.amount * Ledger.effect(row);
     }
     return { fig, advances, spent };
   }
@@ -218,7 +218,7 @@
     const advanceRows = moves().filter(move => move && move.foremanId === id && !errs[/** @type {string} */ (move.id)]);
     const spent = entries().filter(row => row && row.foremanId === id && row.direction === 'expense' && !errs[/** @type {string} */ (row.id)]);
     const moveHtml = advanceRows.map(move => {
-      const sign = move.isReversal ? -1 : 1;
+      const sign = Ledger.moveSign(move);
       const cls = move.kind === 'advance' ? 'ok' : '';
       const label = move.kind === 'settle' ? 'تسديد' : move.kind === 'return' ? 'استلام' : 'سلفة';
       const rev = !move.isReversal && !advanceRows.some(other => other && other.isReversal && other.reversesMoveId === move.id)
@@ -228,7 +228,7 @@
       return '<div class="entry"><div class="meta"><span>' + label + '</span><small>' + note + '<bdi class="num">' + screen.esc(move.date || '') + '</bdi></small></div><span class="num ' + cls + '">' + Ledger.fmt((move.amount || 0) * sign) + '</span>' + rev + '</div>';
     }).join('');
     const spentHtml = spent.map(row => {
-      const sign = row.isReversal ? -1 : 1;
+      const sign = Ledger.effect(row);
       const when = row.entryDate == null ? '' : String(row.entryDate);
       return '<div class="entry"><div class="meta"><span>' + screen.esc(row.description || 'مصروف') + '</span><small><bdi class="num">' + screen.esc(when) + '</bdi></small></div><span class="num">' + Ledger.fmt((row.amount || 0) * sign * -1) + '</span></div>';
     }).join('');
