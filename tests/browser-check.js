@@ -4579,6 +4579,125 @@ let chrome;
     return { before, after, delta: after == null || before == null ? null : after - before, error, raw: html.indexOf('materialReturn') >= 0 || html.indexOf('zzzNotAType819') >= 0, extraReturn: labels.indexOf('materialReturn') >= 0, hasDash: labels.indexOf('\\u2014') >= 0, hasMaterials: labels.indexOf('مواد') >= 0 };
   })()`);
   check('r0b guard 819: materials rises by 800,000 and the raw key stays out of the card', !!(guard819 && guard819.before != null && guard819.delta === 800000 && !guard819.error && !guard819.raw && !guard819.extraReturn && guard819.hasDash && guard819.hasMaterials));
+  await go(`${BASE}index.html?role=owner#home`);
+  await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+  await sleep(300);
+  const inheritedRoutes = [
+    ['#constructor/x', 'codeql107: #constructor/x lands on home'],
+    ['#toString', 'codeql107: #toString lands on home'],
+    ['#valueOf', 'codeql107: #valueOf lands on home'],
+    ['#__proto__', 'codeql107: #__proto__ lands on home'],
+    ['#hasOwnProperty', 'codeql107: #hasOwnProperty lands on home'],
+  ];
+  for (const [hash, name] of inheritedRoutes) {
+    const landed = await ev(`(async () => {
+      try {
+        location.hash = ${JSON.stringify(hash)};
+        dispatchEvent(new HashChangeEvent('hashchange'));
+        const title = document.querySelector('#title');
+        return {
+          threw: false,
+          title: title ? title.textContent : '',
+          home: !!document.querySelector('#app-version-home'),
+          error: !!document.querySelector('#render-error'),
+          hash: location.hash,
+        };
+      } catch (e) {
+        return { threw: true, message: String(e && e.message || e) };
+      }
+    })()`);
+    const routeOk = !!(landed && landed.threw === false && landed.title === 'الرئيسية' && landed.home && !landed.error);
+    if (!routeOk) console.log('codeql107 route ' + hash + ' ' + JSON.stringify(landed));
+    check(name, routeOk);
+  }
+  await go(`${BASE}index.html?role=site#project/p-school`);
+  await ev(`dispatchEvent(new HashChangeEvent('hashchange'))`);
+  await sleep(300);
+  const codeqlTypes = await ev(`(async () => {
+    try {
+      const dash = '\\u2014';
+      location.hash = '#project/p-school';
+      dispatchEvent(new HashChangeEvent('hashchange'));
+      function dashCount() {
+        return [...document.querySelectorAll('#main .kv > span')].filter(el => el.textContent === dash).length;
+      }
+      const beforeDash = dashCount();
+      const prev = get(K.entries, []);
+      const now = 9e15;
+      function mk(id, entryType, stamp) {
+        return {
+          id: id, projectId: 'p-school', direction: 'expense', entryType: entryType, amount: 5000, currency: 'IQD',
+          entryDate: '2026-12-06', description: id, partyName: '', isReversal: false,
+          createdAtDevice: stamp, createdAtServer: stamp, createdBy: 'u-ahmed', createdByName: 'أحمد', deviceId: 'cq107',
+        };
+      }
+      await set(K.entries, prev.concat([mk('cq107-c', 'constructor', now), mk('cq107-t', 'toString', now - 1)]));
+      function detail(id, rawKey) {
+        location.hash = '#detail/' + id;
+        dispatchEvent(new HashChangeEvent('hashchange'));
+        const box = document.querySelector('#main');
+        const row = [...box.querySelectorAll('.kv')].find(el => ((el.querySelector('span') || {}).textContent || '') === 'النوع');
+        const type = row && row.querySelector('b') ? row.querySelector('b').textContent : '';
+        return {
+          type: type,
+          error: !!document.querySelector('#render-error'),
+          raw: (box.innerHTML || '').indexOf(rawKey) >= 0,
+        };
+      }
+      const dC = detail('cq107-c', 'constructor');
+      const dT = detail('cq107-t', 'toString');
+      location.hash = '#project/p-school';
+      dispatchEvent(new HashChangeEvent('hashchange'));
+      const main = document.querySelector('#main');
+      const labels = [...main.querySelectorAll('.kv > span')].map(el => el.textContent);
+      const afterDash = labels.filter(t => t === dash).length;
+      const undefinedLabel = labels.indexOf('undefined') >= 0;
+      const hasMaterials = labels.indexOf('مواد') >= 0;
+      const projectError = !!document.querySelector('#render-error');
+      const rawLabel = labels.indexOf('constructor') >= 0 || labels.indexOf('toString') >= 0;
+      location.hash = '#entries/p-school';
+      dispatchEvent(new HashChangeEvent('hashchange'));
+      const cells = [...document.querySelectorAll('#entry-list .entry .meta > span:first-child')];
+      function typeCell(id) {
+        const link = document.querySelector('#entry-list a[href="#detail/' + id + '"]');
+        const span = link && link.querySelector('.meta > span:first-child');
+        return span ? span.textContent : null;
+      }
+      const listC = typeCell('cq107-c');
+      const listT = typeCell('cq107-t');
+      const emptyType = cells.some(el => el.textContent === '');
+      const listError = !!document.querySelector('#render-error');
+      await set(K.entries, prev);
+      render();
+      return {
+        threw: false,
+        beforeDash: beforeDash,
+        afterDash: afterDash,
+        dC: dC,
+        dT: dT,
+        undefinedLabel: undefinedLabel,
+        hasMaterials: hasMaterials,
+        projectError: projectError,
+        rawLabel: rawLabel,
+        emptyType: emptyType,
+        listError: listError,
+        cellCount: cells.length,
+        listC: listC,
+        listT: listT,
+      };
+    } catch (e) {
+      return { threw: true, message: String(e && e.message || e) };
+    }
+  })()`);
+  const typeOk = !!(codeqlTypes && codeqlTypes.threw === false
+    && codeqlTypes.dC && codeqlTypes.dC.type === '\u2014' && !codeqlTypes.dC.error && !codeqlTypes.dC.raw
+    && codeqlTypes.dT && codeqlTypes.dT.type === '\u2014' && !codeqlTypes.dT.error && !codeqlTypes.dT.raw
+    && codeqlTypes.afterDash === codeqlTypes.beforeDash + 2
+    && !codeqlTypes.undefinedLabel && codeqlTypes.hasMaterials && !codeqlTypes.projectError && !codeqlTypes.rawLabel
+    && !codeqlTypes.emptyType && !codeqlTypes.listError && codeqlTypes.cellCount > 0
+    && codeqlTypes.listC === '\u2014' && codeqlTypes.listT === '\u2014');
+  if (!typeOk) console.log('codeql107 types ' + JSON.stringify(codeqlTypes));
+  check('codeql107: typeLabel and byType show — for constructor and toString', typeOk);
   const p = results.filter(r => r[1]).length; console.log(`browser checks: ${p}/${results.length} passed`);
   ws.close(); chrome.kill(); process.exit(p === results.length ? 0 : 1);
 })().catch(e => { console.error(e); if (chrome) chrome.kill(); process.exit(2); });
