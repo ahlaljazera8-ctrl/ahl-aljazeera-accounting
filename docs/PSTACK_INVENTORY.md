@@ -628,99 +628,130 @@ This file does not say the app is pstack-compliant. Unlike the R1 block above, C
 
 Plan r5 sha256 `955496b764c907e20774b6b30a607bde3f1aa66c00ec108ed69fe3e08a83950f`. Review of that plan sha256 `d020c7576e7b97e5df0a9517cc99d105baf36680b4a18bb01c6fe7eedefce75e` (APPROVE of the plan only). Brief r1 review sha256 `40e7cf6780b49abd5b8f2e16b132b5c82dcd5f893d4c769e9103e0fa68d77065`.
 
-On this head `npm test` printed `# tests 949`, `# pass 949`, `# fail 0`. The unit floor is 949 (was 928). The browser run printed `browser checks: 376/376 passed`. The browser floor is 376 (was 347). The emulator floor stays 394. This slice adds no emulator test. `APP_VERSION` and `sw.js` `VERSION` are `aj-p0-v102`.
+On this head `npm test` printed `# tests 950`, `# pass 950`, `# fail 0`. The unit floor is 950 (was 928, then 949). The browser run printed `browser checks: 378/378 passed`. The browser floor is 378 (was 347, then 376). The emulator floor stays 394. This slice adds no emulator test. `APP_VERSION` and `sw.js` `VERSION` are `aj-p0-v102`.
 
-Scratch mutants, restored after each run, never committed. MR69 was removed in plan r5 and was not run. U21 was removed in plan r5 and was not added. MR7 is 19 one-character edits of the approved texts, each killed by U1.
+Scratch mutants, restored after each run, never committed. On `4f5913e2` the Architect ran 107 mutants: 103 killed and 4 survived (MR41b, MR51b, MR64, MR64b). MR69 was removed in plan r5 and was not run. U21 was removed in plan r5 and was not added. This head re-ran those four. O41 kills MR41b. O5b kills MR51b. U17 and O18 kill MR64 and MR64b. The table is that Architect run, with those four rows updated from this head. Rows that were not re-run stay as he recorded them. MR7 is 19 one-character edits of the approved texts.
 
-| Mutant | Test that killed it |
-| ------ | ------------------- |
-| MR1 | U14 |
-| MR2 | U8 |
-| MR3 | U9 |
-| MR4 | U8 |
-| MR5 | U8 |
-| MR6 | U2 |
-| MR7 | U1, 19 times |
-| MR8 | U3 |
-| MR9 | U3 |
-| MR10 | U4 |
-| MR11 | U4 |
-| MR12 | U4, refused return equal to the purchase |
-| MR13 | U4 |
-| MR14 | U4 |
-| MR15 | O2 |
-| MR16 | O3 |
-| MR17 | O7b |
-| MR18 | U11 |
-| MR19 | U7 |
-| MR20 | U7 |
-| MR21 | U7 |
-| MR22 | U7, receiver id `constructor` |
-| MR23 | U10 |
-| MR24a | U10 |
-| MR24b | U10 |
-| MR25 | U10 |
-| MR26 | U10 |
-| MR27 | F2 |
-| MR28 | O10 |
-| MR29 | U13 |
-| MR30 | `return errors are ASCII codes and each code is reachable` |
-| MR31 | U6 |
-| MR32 | O6 |
-| MR33 | U4 |
-| MR34 | O11 |
-| MR35 | O7 |
-| MR36 | O12 |
-| MR37 | O12 |
-| MR38 | O15 |
-| MR39 | U6 |
-| MR40 | O14 |
-| MR41 | O7 |
-| MR42 | O4 |
-| MR43 | U17, the flag-off card bytes |
-| MR44 | U15 |
-| MR45 | O7, the purchase «عكس» button is gone |
-| MR46 | O13 |
-| MR47 | U8 |
-| MR48 | O14 |
-| MR49 | O12 |
-| MR50 | O6, the return message was not in `#rt-msg` |
-| MR51 | O5b |
-| MR52 | O6, leaving the screen kept the form |
-| MR53 | U18 |
-| MR54 | U9 |
-| MR55 | O19 |
-| MR56 | U18 |
-| MR57 | U18 |
-| MR58 | U19 |
-| MR59 | U19 |
-| MR60 | U19 |
-| MR61 | U19 |
-| MR62 | U19 |
-| MR63 | U17 |
-| MR64 | U16 |
-| MR65 | U17, including the stored-return flag-off card |
-| MR66 | U17 |
-| MR67 | U16 |
-| MR68 | U20 |
-| MR69 | removed in r5, not run |
-| MR70 | U22 |
-| MR71 | U17 |
-| MR72 | U17 |
-| MR73 | U17 |
-| MR74 | U20, flag off with a stored return row |
-| MR75 | U17 |
+| Mutant | Result | Killed by                                                                  |
+| ------ | ------ | -------------------------------------------------------------------------- |
+| MR1    | KILLED | return errors are ASCII codes and each code is rea, O17, F1                |
+| MR2    | KILLED | U8                                                                         |
+| MR3    | KILLED | U9                                                                         |
+| MR4a   | KILLED | U8                                                                         |
+| MR4b   | KILLED | U9                                                                         |
+| MR5a   | KILLED | U8                                                                         |
+| MR5b   | KILLED | U9                                                                         |
+| MR6    | KILLED | U2                                                                         |
+| MR7.01 | KILLED | U1, U3                                                                     |
+| MR7.02 | KILLED | U1, U3                                                                     |
+| MR7.03 | KILLED | U1                                                                         |
+| MR7.04 | KILLED | U1                                                                         |
+| MR7.05 | KILLED | U1                                                                         |
+| MR7.06 | KILLED | U1                                                                         |
+| MR7.07 | KILLED | U1, O5, O5b                                                                |
+| MR7.08 | KILLED | U1                                                                         |
+| MR7.09 | KILLED | U1, O6                                                                     |
+| MR7.10 | KILLED | U1                                                                         |
+| MR7.11 | KILLED | U1, O6                                                                     |
+| MR7.12 | KILLED | U1, O6                                                                     |
+| MR7.13 | KILLED | U1, O6                                                                     |
+| MR7.14 | KILLED | U1                                                                         |
+| MR7.15 | KILLED | U1, O6                                                                     |
+| MR7.16 | KILLED | U1                                                                         |
+| MR7.17 | KILLED | U1                                                                         |
+| MR7.18 | KILLED | U1, O14, O7, O7s                                                           |
+| MR7.19 | KILLED | U1                                                                         |
+| MR8    | KILLED | U3                                                                         |
+| MR9    | KILLED | U3                                                                         |
+| MR10   | KILLED | U4, O1                                                                     |
+| MR11   | KILLED | U4                                                                         |
+| MR12   | KILLED | U4                                                                         |
+| MR13   | KILLED | U4                                                                         |
+| MR14   | KILLED | U4                                                                         |
+| MR15   | KILLED | O2                                                                         |
+| MR16   | KILLED | O3                                                                         |
+| MR17   | KILLED | O7b                                                                        |
+| MR18   | KILLED | U11 (accounts-reclass.test.js)                                             |
+| MR19   | KILLED | U7                                                                         |
+| MR20   | KILLED | U7                                                                         |
+| MR21   | KILLED | U7                                                                         |
+| MR22   | KILLED | U7                                                                         |
+| MR23   | KILLED | U10                                                                        |
+| MR24a  | KILLED | U10, O8                                                                    |
+| MR24b  | KILLED | U10                                                                        |
+| MR25   | KILLED | U10, O9                                                                    |
+| MR26   | KILLED | U10                                                                        |
+| MR27   | KILLED | F2, F4                                                                     |
+| MR28   | KILLED | O10, accounts-payment.test.js amount field ids are exactly the grouped set |
+| MR29   | KILLED | RV1: Ledger.APP_VERSION equals the VERSION string, U13                     |
+| MR30   | KILLED | U1, U12, return errors are ASCII codes and each code is rea                |
+| MR31   | KILLED | O6, O5, O5b, O4, O16, O12                                                  |
+| MR32   | KILLED | O6                                                                         |
+| MR33   | KILLED | U4, O11                                                                    |
+| MR34   | KILLED | O11                                                                        |
+| MR35   | KILLED | O7, O7s                                                                    |
+| MR36a  | KILLED | O12, O7, O13                                                               |
+| MR36b  | KILLED | O12                                                                        |
+| MR37   | KILLED | O12                                                                        |
+| MR38   | KILLED | O15                                                                        |
+| MR39   | KILLED | O6, O12                                                                    |
+| MR40   | KILLED | O14                                                                        |
+| MR41a  | KILLED | O7, O7s                                                                    |
+| MR41b  | KILLED | O41, re-run on this head                                                   |
+| MR42   | KILLED | O4                                                                         |
+| MR43   | KILLED | F4                                                                         |
+| MR44   | KILLED | U15                                                                        |
+| MR45   | KILLED | O7, O7s, O7b, O13                                                          |
+| MR46   | KILLED | O13                                                                        |
+| MR47   | KILLED | U18, U8, U9, O19                                                           |
+| MR48   | KILLED | O14                                                                        |
+| MR49a  | KILLED | O12                                                                        |
+| MR49b  | KILLED | O12                                                                        |
+| MR50   | KILLED | O6, O5, O5b                                                                |
+| MR51a  | KILLED | O5b                                                                        |
+| MR51b  | KILLED | O5b, re-run on this head                                                   |
+| MR52   | KILLED | O6, O5b                                                                    |
+| MR53   | KILLED | U8, O19                                                                    |
+| MR54   | KILLED | U9                                                                         |
+| MR55   | KILLED | O19                                                                        |
+| MR56   | KILLED | U18, U8                                                                    |
+| MR57   | KILLED | U18, U8                                                                    |
+| MR58   | KILLED | U19, U8, U9, O19                                                           |
+| MR59a  | KILLED | U19, U8, U9                                                                |
+| MR59b  | KILLED | U19, U8, U9                                                                |
+| MR59c  | KILLED | U19, U8, U9                                                                |
+| MR60   | KILLED | U19, U8, U9                                                                |
+| MR61   | KILLED | U19, U8                                                                    |
+| MR62   | KILLED | U19                                                                        |
+| MR63   | KILLED | U10, U17, O18                                                              |
+| MR64   | KILLED | U17, O18, re-run on this head                                              |
+| MR64b  | KILLED | U17, O18, re-run on this head                                              |
+| MR65a  | KILLED | U17                                                                        |
+| MR65b  | KILLED | U17                                                                        |
+| MR66   | KILLED | U17, O9                                                                    |
+| MR67   | KILLED | U16, U17                                                                   |
+| MR68a  | KILLED | U20                                                                        |
+| MR68b  | KILLED | U20                                                                        |
+| MR68c  | KILLED | U20                                                                        |
+| MR70   | KILLED | U22                                                                        |
+| MR71   | KILLED | U17                                                                        |
+| MR72   | KILLED | U10, U17                                                                   |
+| MR73   | KILLED | U17, O18                                                                   |
+| MR74a  | KILLED | U16, U17                                                                   |
+| MR74b  | KILLED | U20                                                                        |
+| MR74c  | KILLED | U17                                                                        |
+| MR75   | KILLED | U17                                                                        |
 
-| Skill | This pull request |
-| ----- | ----------------- |
-| `architect` | Approved plan r5 and the reviews named above. |
-| `blast-radius` | Callers of `toCSV`, `projectExportToCSV`, `foremanBalance`, and `entryRow` checked. Flag-off sameness is F1–F4, U14, U15, U22, and the flag-off halves of U8, U9, and U20. Foreman-figure consumers in §8.2 (`figures()` and its three other callers, the custody and summary CSV, `foremenOf`) checked. |
-| `principle-prove-it-works` | Red-on-base for the new names, exact floors 949 / 376 / 394, and the mutant table above. |
-| `principle-test-behavior-not-implementation` | Browser cases O1–O19. U21 was removed in r5. U11 is the one wiring exception, because `accounts-reclass.js` passes `errors` on a labour reversal that does not read them today. |
-| `principle-encode-lessons-in-structure` | Golden sha gate U15, `foremanBalance` source pin U22, the version guard, `AMOUNT_FIELD_IDS` equality, and the `matreturn` entry in `GUARD_ARGS`. |
-| `principle-boundary-discipline` | Error codes stay ASCII in `validateEntry`. Arabic is applied by `errorMessage` at the screen. `parseReturnQty` parses the quantity box once. |
-| `principle-make-operations-idempotent` | `state.rt.formId` and the disabled save button give one row per form (O16). |
-| `interrogate` | «ناقصة», as on `main`. Not run for R4. |
-| `arena` | Banned. Not run. |
-| `setup-pstack` | «ناقصة», as on `main`. |
-| `principle-never-block-on-the-human` | «ناقصة», as on `main`. |
+| Skill                                        | This pull request                                                                                                                                                                                                                                                                                        |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `architect`                                  | Approved plan r5 and the reviews named above.                                                                                                                                                                                                                                                            |
+| `blast-radius`                               | Callers of `toCSV`, `projectExportToCSV`, `foremanBalance`, and `entryRow` checked. Flag-off sameness is F1–F4, U14, U15, U22, and the flag-off halves of U8, U9, and U20. Foreman-figure consumers in §8.2 (`figures()` and its three other callers, the custody and summary CSV, `foremenOf`) checked. |
+| `principle-prove-it-works`                   | Red-on-base for the new names, exact floors 950 / 378 / 394, and the mutant table above.                                                                                                                                                                                                                 |
+| `principle-test-behavior-not-implementation` | Browser cases O1–O19. U21 was removed in r5. U11 is the one wiring exception, because `accounts-reclass.js` passes `errors` on a labour reversal that does not read them today.                                                                                                                          |
+| `principle-encode-lessons-in-structure`      | Golden sha gate U15, `foremanBalance` source pin U22, the version guard, `AMOUNT_FIELD_IDS` equality, and the `matreturn` entry in `GUARD_ARGS`.                                                                                                                                                         |
+| `principle-boundary-discipline`              | Error codes stay ASCII in `validateEntry`. Arabic is applied by `errorMessage` at the screen. `parseReturnQty` parses the quantity box once.                                                                                                                                                             |
+| `principle-make-operations-idempotent`       | `state.rt.formId` and the disabled save button give one row per form (O16).                                                                                                                                                                                                                              |
+| `interrogate`                                | «ناقصة», as on `main`. Not run for R4.                                                                                                                                                                                                                                                                   |
+| `arena`                                      | Banned. Not run.                                                                                                                                                                                                                                                                                         |
+| `setup-pstack`                               | «ناقصة», as on `main`.                                                                                                                                                                                                                                                                                   |
+| `principle-never-block-on-the-human`         | «ناقصة», as on `main`.                                                                                                                                                                                                                                                                                   |

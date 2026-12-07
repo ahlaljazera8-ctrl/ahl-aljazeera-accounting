@@ -223,8 +223,7 @@ interface ForemanExportSummary {
 }
 
 type ForemanReturnNote =
-  | { kind: 'foreman'; receiverId: string; returnIds: string[] }
-  | { kind: 'owner'; returnIds: string[] };
+  { kind: 'foreman'; receiverId: string; returnIds: string[] } | { kind: 'owner'; returnIds: string[] };
 
 interface SettleGuard {
   stale: boolean;
@@ -650,7 +649,11 @@ interface LedgerApi {
   reversalId(originalId: string | undefined): string;
   createLedger(initial?: readonly LedgerEntry[]): LedgerBook;
   makeReversal(orig: LedgerEntry, ctx: ReversalCtx): LedgerEntry;
-  toCSV(entries: readonly LedgerEntry[], projects: readonly LedgerProject[], foremen?: readonly Foreman[] | null): string;
+  toCSV(
+    entries: readonly LedgerEntry[],
+    projects: readonly LedgerProject[],
+    foremen?: readonly Foreman[] | null,
+  ): string;
   csvCell(value: unknown): string;
   baghdadStamp(ms: unknown): string;
   CSV_COLS: readonly string[];

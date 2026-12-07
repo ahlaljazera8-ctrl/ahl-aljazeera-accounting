@@ -421,6 +421,27 @@ test.describe('materials return ui', { concurrency: 1 }, () => {
     assert.equal(before.remaining, On.foremanBalance('f1', store.foremanMoves, store.entries, {}).remaining);
   });
 
+  test('U10b a reversed-only return stays on the cash history card', () => {
+    const buy = purchase({ foremanId: 'f1' });
+    const cash = { ...ret({ refundTo: 'foreman', foremanId: 'f2', returnReason: 'تالف' }), returnsEntryId: 'buy' };
+    const rev = On.makeReversal(cash, { user: owner, reason: 'تصحيح', now: 8, deviceId: 'phone', entryDate: '2026-12-08' });
+    const html = mount(On, {
+      foremen: [{ id: 'f1', name: 'حسن', projectId: 'p1' }, { id: 'f2', name: 'علي', projectId: 'p1' }],
+      foremanMoves: [{ id: 'm2', foremanId: 'f2', kind: 'advance', amount: 500000, date: '2026-12-01', isReversal: false, createdBy: 'owner-1' }],
+      entries: [buy, cash, rev],
+      projects,
+      outbox: [],
+      syncErrors: {},
+    }).foreman('f2');
+    const summary = html.slice(0, html.indexOf('<h2>السلف</h2>'));
+    assert.equal(summary.includes('نقد مرتجع مستلم'), false);
+    assert.match(html, /<h2>نقد مرتجع مستلم<\/h2>/);
+    assert.match(html, /تصحيح \(قيد عكسي\) · مرتجع مواد/);
+    const holdAt = html.indexOf('<span>المتبقي معه</span>');
+    const holdCell = html.slice(holdAt, html.indexOf('</div>', holdAt));
+    assert.match(holdCell, /500,000/);
+  });
+
   test('U12 returnBlocksReversal matches the validator', () => {
     const buy = purchase();
     const made = ret();
@@ -615,7 +636,10 @@ test.describe('materials return ui', { concurrency: 1 }, () => {
       assert.match(cell, /1,000,000/);
       assert.equal(cell.includes('\u2212'), false);
       assert.match(html, /نقد مرتجع مستلم/);
-      assert.match(html, /المتبقي معه/);
+      const holdAt = html.indexOf('<span>المتبقي معه</span>');
+      const holdCell = html.slice(holdAt, html.indexOf('</div>', holdAt));
+      assert.match(holdCell, /200,000/);
+      assert.equal(holdCell.includes('استلام'), false);
     }
     const detail = on.foreman('f1');
     const expense = detail.slice(detail.indexOf('<h2>المصاريف</h2>'), detail.indexOf('<h2>نقد مرتجع مستلم</h2>'));
@@ -628,7 +652,11 @@ test.describe('materials return ui', { concurrency: 1 }, () => {
     const plainHtml = mount(On, plainStore).foreman('f1');
     assert.equal(plainHtml.includes('نقد مرتجع مستلم'), false);
     const rev = On.makeReversal(back, { user: owner, reason: 'تصحيح', now: 4, deviceId: 'phone', entryDate: '2026-12-08' });
-    assert.equal(mount(On, { ...store, entries: [buy, back, rev] }).foreman('f1').includes('نقد مرتجع مستلم'), false);
+    const reversedHtml = mount(On, { ...store, entries: [buy, back, rev] }).foreman('f1');
+    const reversedSummary = reversedHtml.slice(0, reversedHtml.indexOf('<h2>السلف</h2>'));
+    assert.equal(reversedSummary.includes('نقد مرتجع مستلم'), false);
+    assert.match(reversedHtml, /<h2>نقد مرتجع مستلم<\/h2>/);
+    assert.match(reversedHtml, /تصحيح \(قيد عكسي\) · مرتجع مواد/);
     const payer = mount(On, { ...store, entries: [buy, { ...back, foremanId: 'f2' }], foremen: [{ id: 'f1', name: 'حسن', projectId: 'p1' }, { id: 'f2', name: 'علي', projectId: 'p1' }] }).foreman('f1');
     assert.equal(payer.includes('نقد مرتجع مستلم'), false);
     const refused = mount(On, { ...store, syncErrors: { ret: 'no' } }).foreman('f1');

@@ -272,7 +272,6 @@
     }).join('');
     const expenseRows = Ledger.RETURNS_ON ? spent.filter(row => row.entryType !== 'materialReturn') : spent;
     const cashRows = Ledger.RETURNS_ON ? spent.filter(row => row.entryType === 'materialReturn') : [];
-    const liveCash = cashRows.some(row => row.isReversal !== true && !cashRows.some(other => other.isReversal === true && other.reversesEntryId === row.id));
     const spentHtml = expenseRows.map(row => {
       const sign = Ledger.effect(row);
       const when = row.entryDate == null ? '' : String(row.entryDate);
@@ -284,7 +283,7 @@
       const reason = row.returnReason ? screen.esc(clipReason(String(row.returnReason))) + ' · ' : '';
       return '<div class="entry"><div class="meta"><span>' + label + '</span><small>' + reason + '<bdi class="num">' + screen.esc(when) + '</bdi></small></div><span class="num">' + Ledger.fmt((row.amount || 0) * Ledger.effect(row) * -1) + '</span></div>';
     }).join('');
-    const cashCard = liveCash && cashHtml ? '<div class="card"><h2>نقد مرتجع مستلم</h2>' + cashHtml + '</div>' : '';
+    const cashCard = cashHtml ? '<div class="card"><h2>نقد مرتجع مستلم</h2>' + cashHtml + '</div>' : '';
     return '<div class="card"><h2>السلف</h2>' + (moveHtml || '<div class="note">لا توجد سلف.</div>') + '</div>'
       + '<div class="card"><h2>المصاريف</h2>' + (spentHtml || '<div class="note">لا توجد مصاريف.</div>') + '</div>'
       + cashCard;

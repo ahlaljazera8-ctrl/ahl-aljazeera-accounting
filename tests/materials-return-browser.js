@@ -413,14 +413,22 @@ async function runReturnsBrowser(opts) {
       document.querySelector('#rt-save').click();
       await new Promise(r => setTimeout(r, 40));
       const again = (document.querySelector('#rt-msg') || {}).textContent || '';
+      document.querySelector('[data-rt-dest="foreman"]').click();
+      document.querySelector('#rt-save').click();
+      await new Promise(r => setTimeout(r, 40));
+      const beforePick = (document.querySelector('#rt-msg') || {}).textContent || '';
+      const sel = document.querySelector('#rt-foreman');
+      sel.value = 'f-ali';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      const afterPick = (document.querySelector('#rt-msg') || {}).textContent || '';
       location.hash = '#detail/r4-buy';
       render();
       location.hash = '#matreturn/r4-buy';
       render();
       const revisit = (document.querySelector('#rt-msg') || {}).textContent || '';
-      return { before, kept, amount, amount2, reason, cleared, again, revisit };
+      return { before, kept, amount, amount2, reason, cleared, again, beforePick, afterPick, revisit };
     })()`);
-    check('O5b: the return message survives a repaint, a destination tap clears it, and the next save replaces it', !!(o5b && o5b.before === 'مجموع المرتجعات أكبر من قيمة الشراء' && o5b.kept === o5b.before && o5b.amount2 === o5b.amount && o5b.reason === 'زيادة' && o5b.cleared === '' && o5b.again === o5b.before && o5b.revisit === ''));
+    check('O5b: the return message survives a repaint, a destination tap clears it, a foreman pick clears it, and the next save replaces it', !!(o5b && o5b.before === 'مجموع المرتجعات أكبر من قيمة الشراء' && o5b.kept === o5b.before && o5b.amount2 === o5b.amount && o5b.reason === 'زيادة' && o5b.cleared === '' && o5b.again === o5b.before && o5b.beforePick === o5b.before && o5b.afterPick === '' && o5b.revisit === ''));
     const o4 = await on.ev(`(async () => {
       const reason = 'ر'.repeat(500);
       location.hash = '#matreturn/r4-buy';
@@ -659,6 +667,33 @@ async function runReturnsBrowser(opts) {
     })()`);
     if (!(o7b && o7b.reversed)) console.log('O7b ' + JSON.stringify(o7b));
     check('O7b: a refused return does not block the purchase reversal', !!(o7b && o7b.reversed));
+    on.dialogs.length = 0;
+    const o41 = await on.ev(`(async () => {
+      const now = Date.now();
+      const owner = me();
+      const buy = {
+        id: 'r4-mis-buy', projectId: 'p-school', direction: 'expense', entryType: 'materials', amount: 100000,
+        currency: 'IQD', entryDate: '2026-12-01', description: 'نسخ', partyName: 'شركة النور', isReversal: false,
+        createdAtDevice: now, createdBy: owner.uid, createdByName: 'أمير', deviceId: 'r4',
+      };
+      const ret = Ledger.makeReturn(buy, { user: owner, id: 'r4-mis-ret', amount: 1000, reason: 'نسخ', refundTo: 'owner', now, deviceId: 'r4', entryDate: '2026-12-02' });
+      await set(K.entries, get(K.entries, []).concat([buy, ret]));
+      const orig = Ledger.makeReversal;
+      Ledger.makeReversal = function (row, ctx) {
+        const made = orig(row, ctx);
+        if (row && row.entryType === 'materialReturn') made.returnReason = 'غير';
+        return made;
+      };
+      location.hash = '#detail/r4-mis-ret';
+      render();
+      document.querySelector('[data-rev="r4-mis-ret"]').click();
+      await new Promise(r => setTimeout(r, 80));
+      Ledger.makeReversal = orig;
+      return { saved: get(K.entries, []).some(e => e.reversesEntryId === 'r4-mis-ret') };
+    })()`);
+    const mismatch = on.dialogs.filter(row => row.type === 'alert').pop();
+    if (!(mismatch && mismatch.message === 'قيد العكس يجب أن ينسخ حقول المرتجع' && o41 && o41.saved === false)) console.log('O41 ' + JSON.stringify({ mismatch, o41, dialogs: on.dialogs }));
+    check('O41: a reversal that fails the return-field check alerts the Arabic sentence', !!(mismatch && mismatch.message === 'قيد العكس يجب أن ينسخ حقول المرتجع' && mismatch.message.indexOf('REVERSAL_RETURN_FIELD_MISMATCH') < 0 && o41 && o41.saved === false));
     const o13 = await on.ev(`(async () => {
       const now = Date.now();
       const owner = me();
@@ -741,18 +776,38 @@ async function runReturnsBrowser(opts) {
       && cards.ali.indexOf('مجموع المصروف') >= 0
       && /مجموع المصروف\s*0/.test(cards.ali.replace(/,/g, ''))
       && cards.ali.indexOf('100,000') >= 0
+      && /المتبقي معه\s*600,000/.test(cards.ali)
+      && /المتبقي معه\s*1,500,000/.test(cards.hassan)
+      && /المتبقي معه\s*600,000/.test(cards.list.split('علي')[1] || '')
       && cards.list.indexOf('آخر مصروف') >= 0
       && cards.list.indexOf('حسن') >= 0
       && cards.list.split('علي')[1].indexOf('آخر مصروف') < 0));
-    const o9 = await on.ev(`(() => {
+    const o9 = await on.ev(`(async () => {
+      location.hash = '#foreman/f-ali';
+      render();
+      const text = document.querySelector('#main').innerText || '';
+      const beforeEntries = get(K.entries, []);
+      const ret = beforeEntries.find(e => e.id === 'r4-h-ali');
+      const rev = Ledger.makeReversal(ret, { user: me(), reason: 'تصحيح', now: Date.now(), deviceId: 'r4', entryDate: today() });
+      await set(K.entries, beforeEntries.concat([rev]));
       location.hash = '#foreman/f-ali';
       render();
       const html = document.querySelector('#main').innerHTML || '';
-      const text = document.querySelector('#main').innerText || '';
-      const cards = [...document.querySelectorAll('#main .card')].map(el => (el.querySelector('h3, p, b') || el).innerText || '');
-      return { text, html, expense: text.indexOf('لا توجد مصاريف') >= 0, label: text.indexOf('مرتجع مواد') >= 0, reason: text.indexOf('تالف') >= 0 };
+      const after = document.querySelector('#main').innerText || '';
+      const summary = html.slice(0, html.indexOf('<h2>السلف</h2>'));
+      await set(K.entries, beforeEntries);
+      return {
+        text,
+        expense: text.indexOf('لا توجد مصاريف') >= 0,
+        label: text.indexOf('مرتجع مواد') >= 0,
+        reason: text.indexOf('تالف') >= 0,
+        card: html.indexOf('<h2>نقد مرتجع مستلم</h2>') >= 0,
+        reversal: after.indexOf('تصحيح (قيد عكسي) · مرتجع مواد') >= 0,
+        lineGone: summary.indexOf('نقد مرتجع مستلم') < 0,
+      };
     })()`);
     check('O9: Ali history labels the return under نقد مرتجع مستلم and المصاريف is empty', !!(o9 && o9.expense && o9.label && o9.reason && o9.text.indexOf('مصروف') >= 0));
+    check('O9b: reversing the only return keeps the history card and drops the cash line', !!(o9 && o9.card && o9.reversal && o9.lineGone));
     const o15 = await on.ev(`(() => {
       const DIG = /[0-9\\u0660-\\u0669\\u06F0-\\u06F9][0-9\\u0660-\\u0669\\u06F0-\\u06F9,\\u066C]*/g;
       function bad(t) {

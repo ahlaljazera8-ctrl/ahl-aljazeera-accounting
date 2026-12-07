@@ -607,7 +607,6 @@ function entryListRow(row) {
   const clip = receiptClip(row.id);
   return `<div class="entry"><a class="entry-open" href="${entryHref(row.id)}"><div class="meta"><span>${esc(row.type)}</span><small class="num">${esc(row.entryDate)}</small><small>${esc(row.recorder)}</small><small>${esc(row.party)}</small>${status}${clip}</div><span class="num ${cls}">${esc(row.amount)}</span></a></div>`;
 }
-/** @param {any} e @param {any} u @param {any} all */
 /** @param {any} e */
 function listNote(e) {
   if (e.entryType === 'materialReturn' && e.isReversal !== true) {
@@ -947,7 +946,7 @@ const views = {
     if (L.RETURNS_ON && e.entryType === 'materialReturn' && e.isReversal !== true) {
       extraInside += `<div class="kv"><span>سبب المرتجع</span><b>${esc(e.returnReason || '')}</b></div>`;
       const purchase = entries.find(x => x.id === e.returnsEntryId);
-      extraInside += `<div class="kv"><span>قيد الشراء</span><span>${link(purchase, 'عرض قيد الشراء')}</span></div>`;
+      extraInside += `<div class="kv"><span>${link(purchase, 'عرض قيد الشراء')}</span></div>`;
       if (L.can(u, 'owner')) extraInside += `<div class="kv"><span>جهة الاسترداد</span><b>${esc(L.refundLabel(e.refundTo))}</b></div>`;
       if (typeof e.returnQty === 'number' && Number.isFinite(e.returnQty)) extraInside += `<div class="kv"><span>الكمية</span><b class="num">${esc(String(e.returnQty))}</b></div>`;
       if (L.can(u, 'owner') && !reversal) extraAfter += `<button type="button" class="mini" data-rev="${esc(e.id)}">عكس</button>`;
@@ -999,9 +998,9 @@ const views = {
     const destBtn = (/** @type {string} */ key, /** @type {string} */ label) =>
       `<button type="button" class="pill${rt.dest === key ? ' on' : ''}" data-rt-dest="${key}">${label}</button>`;
     const foremanBlock = rt.dest === 'foreman'
-      ? '<label class="field">الخلفة<select id="rt-foreman" class="full"><option value="">اختر خلفة لاستلام النقد</option>'
+      ? '<select id="rt-foreman" class="full"><option value="">اختر خلفة لاستلام النقد</option>'
         + foremen.map(f => '<option value="' + DomSafe.projectAttr(f.id) + '"' + (f.id === rt.foremanId ? ' selected' : '') + '>' + esc(f.name || f.id) + '</option>').join('')
-        + '</select></label>'
+        + '</select>'
       : '';
     return `${back}<div class="card">
       <div class="kv"><span>المشروع</span><b>${esc(project ? project.name : '—')}</b></div>
@@ -1636,7 +1635,6 @@ function showReceiptNotice(kind) {
 }
 window.showReceiptLogout = showReceiptLogout;
 window.showReceiptNotice = showReceiptNotice;
-/** @param {any} text @param {any} [kind] */
 /** @param {HTMLButtonElement} b */
 function saveReturn(b) {
   b.disabled = true;
