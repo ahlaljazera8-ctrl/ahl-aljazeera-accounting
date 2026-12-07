@@ -40,8 +40,6 @@ test('session.js is a classic script loaded before app.js and precached with the
   const appAt = html.indexOf('src="app.js"');
   assert.ok(sessionAt > 0 && appAt > sessionAt);
   assert.equal(html.includes('type="module"'), false);
-  // Q5: next free number at rebase. Date fix is v59 and export is v60, so this pin is v61 and stays renumberable.
-  assert.match(sw, /const VERSION = 'aj-p0-v102'/);
   assert.match(sw, /\.\/session\.js/);
   assert.match(sw, /'\/session\.js': 1/);
   assert.match(session, /window\.AJ/);
@@ -63,8 +61,6 @@ test('firebase-client.js is a classic script between session.js and app.js and i
   assert.match(src, /flushOutbox/);
   assert.match(sw, /\.\/firebase-client\.js/);
   assert.match(sw, /'\/firebase-client\.js': 1/);
-  // Q5: next free number at rebase. Date fix is v59 and export is v60, so this pin is v61 and stays renumberable.
-  assert.match(sw, /const VERSION = 'aj-p0-v102'/);
   assert.equal(cacheControl('/firebase-client.js'), 'no-cache');
 });
 
@@ -122,7 +118,26 @@ test('render.js is a classic script between firebase-client.js and app.js and is
   assert.match(sw, /'\/project-export\.js': 1/);
   assert.match(sw, /\.\/render\.js/);
   assert.match(sw, /'\/render\.js': 1/);
-  // Q5: next free number at rebase. Date fix is v59 and export is v60, so this pin is v61 and stays renumberable.
-  assert.match(sw, /const VERSION = 'aj-p0-v102'/);
   assert.equal(cacheControl('/render.js'), 'no-cache');
+});
+
+test('sw.js ASSETS and SHELL list exactly the files in public/ (minus sw.js)', () => {
+  const sw = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
+  const assetsMatch = sw.match(/const ASSETS = \[([\s\S]*?)\];/);
+  const shellMatch = sw.match(/const SHELL = \{([\s\S]*?)\};/);
+  assert.ok(assetsMatch, 'ASSETS not found in public/sw.js');
+  assert.ok(shellMatch, 'SHELL not found in public/sw.js');
+  const assets = [...assetsMatch[1].matchAll(/'([^']+)'/g)].map(m => m[1].replace(/^\.\//, ''));
+  const shell = [...shellMatch[1].matchAll(/'([^']+)':\s*1/g)].map(m => m[1].replace(/^\//, '')).filter(p => p !== '');
+  const entries = fs.readdirSync(path.join(ROOT, 'public'), { withFileTypes: true });
+  assert.deepEqual(entries.filter(d => d.isDirectory()).map(d => d.name), [], 'public/ has a subfolder; extend this test');
+  const disk = entries
+    .filter(d => d.isFile())
+    .map(d => d.name)
+    .filter(n => n !== 'sw.js' && !n.startsWith('.'));
+  const sorted = list => [...list].sort();
+  assert.equal(new Set(assets).size, assets.length, 'duplicate in ASSETS');
+  assert.equal(new Set(shell).size, shell.length, 'duplicate in SHELL');
+  assert.deepEqual(sorted(assets), sorted(disk), 'sw.js ASSETS vs public/ files');
+  assert.deepEqual(sorted(shell), sorted(disk), 'sw.js SHELL vs public/ files');
 });
