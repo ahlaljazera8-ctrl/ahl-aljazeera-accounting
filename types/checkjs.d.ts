@@ -289,6 +289,10 @@ interface LedgerEntry {
   deviceId?: unknown;
   subcontractId?: string;
   foremanId?: string;
+  returnsEntryId?: string;
+  refundTo?: string;
+  returnReason?: string;
+  returnQty?: number;
   name?: string;
   [key: string]: unknown;
 }
@@ -509,6 +513,26 @@ interface ValidateCtx {
   policy?: LedgerPolicy;
   subcontracts?: readonly LedgerSubcontract[] | null;
   foremen?: readonly Foreman[] | null;
+  errors?: Record<string, unknown> | null;
+}
+
+interface MakeReturnCtx {
+  user: LedgerUser;
+  id: string;
+  amount: number;
+  reason?: unknown;
+  refundTo?: string;
+  foremanId?: string;
+  qty?: number;
+  now?: unknown;
+  deviceId?: unknown;
+  entryDate?: unknown;
+}
+
+interface VendorCreditGroup {
+  vendor: string;
+  total: number;
+  returnIds: string[];
 }
 
 interface LedgerViewCtx {
@@ -551,6 +575,8 @@ interface LedgerTotals {
   profit?: number;
   byType: Record<string, number>;
   returned?: number;
+  purchases?: number;
+  net?: number;
 }
 
 interface PageOpts {
@@ -745,6 +771,18 @@ interface LedgerApi {
   ): string;
   REJECTED_HEADERS: readonly string[];
   westernDigits(value: unknown): string;
+  RETURNS_ON: boolean;
+  makeReturn(purchase: LedgerEntry, ctx: MakeReturnCtx): LedgerEntry;
+  returnableLeft(
+    purchase: LedgerEntry,
+    entries: readonly LedgerEntry[] | null | undefined,
+    errors?: Record<string, unknown> | null,
+  ): number;
+  returnForemanDefault(purchase: LedgerEntry | null | undefined): string;
+  vendorCredit(
+    entries: readonly LedgerEntry[] | null | undefined,
+    errors?: Record<string, unknown> | null,
+  ): VendorCreditGroup[];
 }
 
 interface ServerStamp {
