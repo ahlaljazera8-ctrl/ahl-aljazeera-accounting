@@ -98,7 +98,7 @@ Keys are `K.foremen` and `K.foremanMoves`. Server collections are `foremen` and 
 
 Tests: `tests/foremen-ui.test.js`. `tests/ledger.test.js` from `foremanBalance`. `tests/strict-foremen.test.js`. `tests/emulator/sync.test.js`. `tests/emulator/rules.test.js` from line 653. `tests/sync-status.test.js` (SS1 through SS6, and T-FC1).
 
-The list has «تصدير العهدة (CSV)» for an active owner. One tap builds `Ledger.foremanCustodyToCSV` and `Ledger.foremanSummaryToCSV`, then `saveCsvFiles` shares both files. The names are `aj-foreman-custody-YYYY-MM-DD.csv` and `aj-foreman-summary-YYYY-MM-DD.csv`. Amounts, dates, and ids in those two files use Western digits. The `#csv` ledger file is not part of that tap.
+The list has «تصدير العهدة (CSV)» for an active owner. One tap builds `Ledger.foremanCustodyToCSV` and `Ledger.foremanSummaryToCSV`, then `saveCsvFiles` shares both files. The names are `aj-foreman-custody-YYYY-MM-DD.csv` and `aj-foreman-summary-YYYY-MM-DD.csv`. Amounts, dates, and ids in those two files use Western digits. The `#csv` ledger file is not part of that tap. With `RETURNS_ON` the summary file's «مجموع المصروف» is real expenses and the file ends with «نقد مرتجع مستلم»; the detail file is unchanged.
 
 Custody strings, approved by EA on 2026-11-16 01:17. Headers stay as written in `FOREMAN_CUSTODY_COLS` and `FOREMAN_SUMMARY_COLS`. The other Arabic cells are:
 

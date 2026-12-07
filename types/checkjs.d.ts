@@ -219,7 +219,11 @@ interface ForemanExportSummary {
   returned: number;
   remaining: number;
   owedToForeman: number;
+  returnCash: number;
 }
+
+type ForemanReturnNote =
+  { kind: 'foreman'; receiverId: string; returnIds: string[] } | { kind: 'owner'; returnIds: string[] };
 
 interface SettleGuard {
   stale: boolean;
@@ -645,7 +649,11 @@ interface LedgerApi {
   reversalId(originalId: string | undefined): string;
   createLedger(initial?: readonly LedgerEntry[]): LedgerBook;
   makeReversal(orig: LedgerEntry, ctx: ReversalCtx): LedgerEntry;
-  toCSV(entries: readonly LedgerEntry[], projects: readonly LedgerProject[]): string;
+  toCSV(
+    entries: readonly LedgerEntry[],
+    projects: readonly LedgerProject[],
+    foremen?: readonly Foreman[] | null,
+  ): string;
   csvCell(value: unknown): string;
   baghdadStamp(ms: unknown): string;
   CSV_COLS: readonly string[];
@@ -783,6 +791,37 @@ interface LedgerApi {
     entries: readonly LedgerEntry[] | null | undefined,
     errors?: Record<string, unknown> | null,
   ): VendorCreditGroup[];
+  liveReturnsOf(
+    purchaseId: string,
+    entries: readonly LedgerEntry[] | null | undefined,
+    errors?: Record<string, unknown> | null,
+  ): LedgerEntry[];
+  RETURN_ERROR_TEXT: Readonly<Record<string, string>>;
+  errorText(code: string): string;
+  errorMessage(codes: readonly string[] | null | undefined): string;
+  REFUND_LABEL: Readonly<Record<'owner' | 'foreman' | 'vendorCredit', string>>;
+  refundLabel(dest: unknown): string;
+  parseReturnQty(raw: unknown): number | undefined;
+  canRecordReturn(
+    user: LedgerUser | null | undefined,
+    purchase: LedgerEntry | null | undefined,
+    entries: readonly LedgerEntry[] | null | undefined,
+    errors: Record<string, unknown> | null | undefined,
+    projects: readonly LedgerProject[] | null | undefined,
+  ): boolean;
+  returnBlocksReversal(
+    orig: LedgerEntry | null | undefined,
+    entries: readonly LedgerEntry[] | null | undefined,
+    errors: Record<string, unknown> | null | undefined,
+  ): boolean;
+  foremanReturnNotes(
+    foremanId: string,
+    entries: readonly LedgerEntry[] | null | undefined,
+    errors: Record<string, unknown> | null | undefined,
+  ): ForemanReturnNote[];
+  refundCell(entry: LedgerEntry, foremen: readonly Foreman[] | null | undefined): string;
+  returnRefCell(entry: LedgerEntry, entries: readonly LedgerEntry[] | null | undefined): string;
+  custodySplit(rows: Iterable<LedgerEntry>): { spent: number; cashBack: number };
 }
 
 interface ServerStamp {
@@ -1888,6 +1927,8 @@ interface ProjectExportRow {
   custodyForemanId: string;
   custodyForeman: string;
   agreementMethod: string;
+  returnsEntryId: string;
+  refundTo: string;
 }
 
 interface ProjectExportPerson {

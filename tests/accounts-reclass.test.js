@@ -819,3 +819,31 @@ test('K5 A5: a live review plus an ordinary «عكس» is kind other (table orde
   boot();
   assert.equal(state('e80').kind, 'other');
 });
+
+test('stillOwedReversal passes stored sync errors into validateEntry', () => {
+  reset();
+  store.entries = [labour('e80')];
+  store.syncErrors = { refused: 'server' };
+  const original = Ledger.validateEntry;
+  /** @type {any} */
+  let seen = null;
+  Ledger.validateEntry = (entry, ctx) => {
+    seen = ctx;
+    return original(entry, ctx);
+  };
+  try {
+    Reclass.stillOwedReversal({
+      entry: store.entries[0],
+      reversalReason: 'سبب',
+      user: g.me(),
+      deviceId: 'phone',
+      entryDate: '2026-11-25',
+      now: 10,
+    });
+    assert.ok(seen);
+    assert.equal(seen.errors, store.syncErrors);
+    assert.equal(seen.errors.refused, 'server');
+  } finally {
+    Ledger.validateEntry = original;
+  }
+});

@@ -179,6 +179,19 @@
     return map;
   }
 
+  /**
+   * The two cells exist only while the flag is on, so a flag-off export object
+   * stays the same shape the sign snapshot recorded.
+   * @param {Omit<ProjectExportRow, 'returnsEntryId' | 'refundTo'>} row
+   * @param {string} ref
+   * @param {string} dest
+   * @returns {ProjectExportRow}
+   */
+  function stampReturn(row, ref, dest) {
+    if (!Ledger.RETURNS_ON) return /** @type {ProjectExportRow} */ (row);
+    return Object.assign(row, { returnsEntryId: ref, refundTo: dest });
+  }
+
   /** @param {Ctx} ctx @returns {ProjectExportRow[]} */
   function entryRows(ctx) {
     ctx.currentSource = 'entry';
@@ -187,7 +200,7 @@
       const amount = num(entry.amount);
       const bucket = entry.direction === 'income' ? /** @type {ExportBucket} */ ('received') : /** @type {ExportBucket} */ ('spent');
       const custody = custodyOf(entry, ctx);
-      return finish({
+      return stampReturn(finish({
         source: 'entry',
         id: text(entry.id),
         date: when.date,
@@ -214,7 +227,7 @@
         custodyForemanId: custody.custodyForemanId,
         custodyForeman: custody.custodyForeman,
         agreementMethod: '',
-      });
+      }), Ledger.returnRefCell(/** @type {LedgerEntry} */ (entry), /** @type {readonly LedgerEntry[]} */ (ctx.input.entries)), Ledger.refundCell(/** @type {LedgerEntry} */ (entry), /** @type {readonly Foreman[]} */ (ctx.input.foremen)));
     });
   }
 
@@ -230,7 +243,7 @@
       const money = moneyOf(doc, ctx);
       const rejected = markerKind(doc) === 'rej' ? targetDoc(doc, ctx.index) : undefined;
       const identity = rejected || doc;
-      rows.push(finish({
+      rows.push(stampReturn(finish({
         source: 'contractTxn',
         id: doc.id,
         date: when.date,
@@ -257,7 +270,7 @@
         custodyForemanId: '',
         custodyForeman: '',
         agreementMethod: '',
-      }));
+      }), '', ''));
     }
     return rows;
   }
@@ -272,7 +285,7 @@
       const when = dateOf(doc);
       const terms = agreementTerms(doc);
       const reversal = text(doc.id).startsWith('rev_') || text(doc.reversesId).length > 0;
-      rows.push(finish({
+      rows.push(stampReturn(finish({
         source: 'agreement',
         id: text(doc.id),
         date: when.date,
@@ -299,7 +312,7 @@
         custodyForemanId: '',
         custodyForeman: '',
         agreementMethod: text(doc.method),
-      }));
+      }), '', ''));
     }
     return rows;
   }
@@ -309,7 +322,7 @@
     ctx.currentSource = 'legacyContract';
     return legacyCardsOf(ctx.input).map(card => {
       const when = { date: '', dateSource: /** @type {DateSource} */ ('none') };
-      return finish({
+      return stampReturn(finish({
         source: 'legacyContract',
         id: card.id,
         date: when.date,
@@ -336,7 +349,7 @@
         custodyForemanId: '',
         custodyForeman: '',
         agreementMethod: '',
-      });
+      }), '', '');
     });
   }
 
@@ -634,8 +647,8 @@
   }
 
   /**
-   * @param {ProjectExportRow} row
-   * @returns {ProjectExportRow}
+   * @param {Omit<ProjectExportRow, 'returnsEntryId' | 'refundTo'>} row
+   * @returns {Omit<ProjectExportRow, 'returnsEntryId' | 'refundTo'>}
    */
   function finish(row) {
     if (row.bucket === 'none') row.signedAmount = 0;
@@ -957,10 +970,13 @@
     return 0;
   }
 
-  const HEADER = [
+  const HEADER_BASE = [
     'المصدر', 'الرقم', 'التاريخ', 'اسم المشروع', 'الطرف', 'العقد', 'النوع', 'الكمية', 'المبلغ', 'المبلغ بإشارته', 'أثر المستحق',
     'يحسب في', 'البيان', 'قيد عكسي', 'رقم المعكوس', 'عكسه القيد', 'الحالة', 'أدخله', 'وقت إنشاء القيد', 'مربوط بالسطر', 'من عهدة',
   ];
+  const HEADER = Ledger.RETURNS_ON
+    ? HEADER_BASE.concat(['قيد الشراء المرتجع منه', 'جهة الاسترداد'])
+    : HEADER_BASE;
   /** @type {Readonly<Record<ExportSource, string>>} */
   const SOURCE_WORD = { entry: 'قيد', contractTxn: 'حركة مقاول', agreement: 'عقد', legacyContract: 'عقد قديم' };
   /** @type {Readonly<Record<ExportBucket, string>>} */
@@ -1078,11 +1094,14 @@
   function rowLine(row) {
     const source = Object.prototype.hasOwnProperty.call(SOURCE_WORD, row.source) ? SOURCE_WORD[row.source] : row.source;
     const bucket = Object.prototype.hasOwnProperty.call(BUCKET_WORD, row.bucket) ? BUCKET_WORD[row.bucket] : row.bucket;
-    return joinCells([
+    /** @type {unknown[]} */
+    const cells = [
       source, row.id, row.date, row.projectName, row.person, row.contract, typeWord(row), row.qty, row.amount, row.signedAmount,
       row.dueEffect, bucket, row.description, row.isReversal ? 'نعم' : 'لا', row.reversesId, row.reversedById, statusCell(row),
       row.enteredBy, row.enteredAt, row.linkedId, row.custodyForeman,
-    ]);
+    ];
+    if (Ledger.RETURNS_ON) cells.push(row.returnsEntryId, row.refundTo);
+    return joinCells(cells);
   }
 
   /**

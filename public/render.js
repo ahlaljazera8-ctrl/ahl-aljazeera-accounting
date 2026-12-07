@@ -50,10 +50,12 @@ fillAppVersion();
  *   amNote: string,
  *   amMsg: string,
  *   amFormId: string,
+ *   rt: null | { purchaseId: string, formId: string, amountDraft: string, reason: string, qty: string, dest: string, foremanId: string },
+ *   rtMsg: string,
  *   projectId?: string,
  * }} ScreenState
  */
-const state = /** @type {ScreenState} */ ({ type: 'materials', amount: 0, amountDraft: '', desc: '', party: '', subcontractId: '', foremanId: '', fmGone: '', fmCarry: false, entrySeen: false, dropForeman: false, formId: uuid(), backStack: [], listProject: '', listShown: 0, formMsg: '', formMsgKind: '', pendingPhoto: null, receiptPill: '', receiptNote: '', receiptDetailNote: '', receiptViewId: '', receiptViewUrl: '', receiptViewFail: false, personMsg: '', projectList: 'open', confirm: null, deleteMsg: '', projectExportNote: '', subName: '', subAmount: '', subWork: '', subMsg: '', subFormId: '', amDate: '', amAmount: '', amNote: '', amMsg: '', amFormId: '' });
+const state = /** @type {ScreenState} */ ({ type: 'materials', amount: 0, amountDraft: '', desc: '', party: '', subcontractId: '', foremanId: '', fmGone: '', fmCarry: false, entrySeen: false, dropForeman: false, formId: uuid(), backStack: [], listProject: '', listShown: 0, formMsg: '', formMsgKind: '', pendingPhoto: null, receiptPill: '', receiptNote: '', receiptDetailNote: '', receiptViewId: '', receiptViewUrl: '', receiptViewFail: false, personMsg: '', projectList: 'open', confirm: null, deleteMsg: '', projectExportNote: '', subName: '', subAmount: '', subWork: '', subMsg: '', subFormId: '', amDate: '', amAmount: '', amNote: '', amMsg: '', amFormId: '', rt: null, rtMsg: '' });
 const EXPORT_MISMATCH_NOTE = 'ما انحفظ الملف: أرقام الملف ما طابقت أرقام الشاشة.';
 const FALLBACK_ONE = 'ما انفتحت المشاركة، فانحفظ الملف بالتنزيلات.';
 const ENTRY_GONE_MSG = 'هذا المشروع لم يعد موجوداً. لم يُحفظ القيد، اختر مشروعاً ثم احفظ.';
@@ -418,7 +420,7 @@ function refreshDirectory(reason) {
 /** @param {any} entry */
 function commit(entry) {
   const lg = ledger();
-  lg.append(entry, { user: me(), projects: get(K.projects, []), policy: POLICY, subcontracts: get(K.subcontracts, []), foremen: get(K.foremen, []) });
+  lg.append(entry, { user: me(), projects: get(K.projects, []), policy: POLICY, subcontracts: get(K.subcontracts, []), foremen: get(K.foremen, []), errors: get(K.syncErrors, {}) || {} });
   set(K.entries, lg.all()); set(K.outbox, [...get(K.outbox, []), entry.id]);
   if (!demoRole()) flushRemote({ fromOutside: true });
 }
@@ -605,6 +607,14 @@ function entryListRow(row) {
   const clip = receiptClip(row.id);
   return `<div class="entry"><a class="entry-open" href="${entryHref(row.id)}"><div class="meta"><span>${esc(row.type)}</span><small class="num">${esc(row.entryDate)}</small><small>${esc(row.recorder)}</small><small>${esc(row.party)}</small>${status}${clip}</div><span class="num ${cls}">${esc(row.amount)}</span></a></div>`;
 }
+/** @param {any} e */
+function listNote(e) {
+  if (e.entryType === 'materialReturn' && e.isReversal !== true) {
+    const reason = e.returnReason == null ? '' : String(e.returnReason);
+    return reason.length > 60 ? reason.slice(0, 60) + '…' : reason;
+  }
+  return e.description;
+}
 /** @param {any} e @param {any} u @param {any} all */
 function entryRow(e, u, all) {
   const reversed = all.some(/** @param {any} x */ x => x.isReversal && x.reversesEntryId === e.id);
@@ -614,7 +624,7 @@ function entryRow(e, u, all) {
     ? SyncStatus.badgeHtml(e.id, get(K.outbox, []), get(K.syncErrors, {}))
     : (get(K.outbox, []).includes(e.id) ? '<span class="pill warn" style="font-size:11px">لم يُرسل</span>' : '');
   const clip = receiptClip(e.id);
-  return `<div class="entry"><a class="entry-open" href="${entryHref(e.id)}"><div class="meta"><span>${esc(typeLabel(e))}</span><small>${esc(e.description)} · ${esc(e.entryDate)}</small><small>${esc(L.displayRecorder(e))}</small>
+  return `<div class="entry"><a class="entry-open" href="${entryHref(e.id)}"><div class="meta"><span>${esc(typeLabel(e))}</span><small>${esc(listNote(e))} · ${esc(e.entryDate)}</small><small>${esc(L.displayRecorder(e))}</small>
     ${badge}${clip}${reversed ? '<small>معكوس</small>' : ''}</div>
     <span class="num ${cls}">${L.fmt(/** @type {number} */ (e.amount) * L.effect(e))}</span></a>
     ${canRev ? `<button type="button" class="mini" data-rev="${esc(e.id)}">عكس</button>` : ''}</div>`;
@@ -756,6 +766,7 @@ const views = {
     const { u } = data();
     const projects = L.projectList(u, get(K.projects, []), POLICY, 'open');
     const types = Object.entries(L.ENTRY_TYPES).filter(([k, t]) => {
+      if (k === 'materialReturn') return false;
       if (k === 'subcontractor') return L.can(u, 'owner') || u.role === 'site';
       return L.can(u, 'owner') || t.direction === 'expense' || POLICY.siteCanCreateClientPayment;
     });
@@ -831,8 +842,11 @@ const views = {
       const { received, spent, due, total, profit } = projectScreenFigures(id);
       const dueLabel = due < 0 ? 'سلف زايدة على المقاولين' : 'المستحق للمقاولين';
       const dueShown = due < 0 ? Math.abs(due) : due;
+      const returnLines = L.RETURNS_ON && s.returned !== undefined
+        ? `<div class="kv"><span>المشتريات</span>${money(s.purchases)}</div><div class="kv"><span>المرتجعات</span>${money(s.returned)}</div><div class="kv"><span>الصافي</span>${money(s.net)}</div>`
+        : '';
       card = `${contractFields(p)}<div class="kv"><span>المقبوض</span>${money(received)}</div><div class="kv"><span>المصروف</span>${money(spent)}</div>
-         <div class="kv"><span>${dueLabel}</span>${money(dueShown)}</div>
+         ${returnLines}<div class="kv"><span>${dueLabel}</span>${money(dueShown)}</div>
          <div class="kv"><span>الكلفة الكلية</span>${money(total)}</div>
          <div class="kv"><span>الربح</span><span class="${profit < 0 ? 'bad' : 'ok'}">${money(profit)}</span></div><div class="note">الربح = المقبوض − الكلفة الكلية (المصروف + المستحق للمقاولين)</div>`;
     }
@@ -890,7 +904,7 @@ const views = {
   },
   /** @param {any} id */
   detail(id) {
-    const { projects, entries } = data();
+    const { projects, entries, allProjects } = data();
     const back = `<button type="button" class="mini" id="back">رجوع</button>`;
     const e = entries.find(x => x.id === id);
     if (!e) return back + '<div class="card">القيد غير متاح</div>';
@@ -907,8 +921,38 @@ const views = {
         ? `<div class="kv"><span>قيد العكس</span><span>${link(reversal, 'عرض قيد العكس')}</span></div>
            <div class="kv"><span>سبب التصحيح</span><b>${esc(reversal.reversalReason || '—')}</b></div>`
         : '');
+    const u = me();
+    const errors = get(K.syncErrors, {}) || {};
+    let typeExtra = '';
+    let extraInside = '';
+    let extraAfter = '';
+    if (L.RETURNS_ON && e.entryType === 'materials' && e.isReversal !== true) {
+      const live = L.liveReturnsOf(/** @type {string} */ (e.id), entries, errors);
+      if (live.length) typeExtra = ' <span class="pill warn">له مرتجع</span>';
+      extraInside += `<div class="kv"><span>المتبقي للمرتجع</span><b class="num">${L.fmt(L.returnableLeft(e, entries, errors))} د.ع</b></div>`;
+      if (L.canRecordReturn(u, e, entries, errors, allProjects)) extraAfter += `<button type="button" class="btn" data-matreturn="${esc(e.id)}">مرتجع مواد</button>`;
+      const canRevPurchase = !reversal && (L.can(u, 'owner') || (POLICY.siteCanReverseOwn && e.createdBy === u.uid));
+      if (canRevPurchase) extraAfter += `<button type="button" class="mini" data-rev="${esc(e.id)}">عكس</button>`;
+      if (live.length) {
+        const rows = live.map(row => {
+          const when = row.entryDate == null ? '' : String(row.entryDate);
+          const amount = L.fmt(/** @type {number} */ (row.amount) * L.effect(row)) + ' د.ع';
+          return `<div class="kv"><span>مرتجع مواد · <bdi class="num">${esc(when)}</bdi></span><span><b class="num">${amount}</b> ${link(row, 'عرض المرتجع')}</span></div>`;
+        }).join('');
+        extraAfter += `<div class="card"><h2>المرتجعات</h2>${rows}</div>`;
+      }
+      if (L.can(u, 'owner') && L.returnBlocksReversal(e, entries, errors)) extraAfter += `<div class="note" data-matreturn-block>${esc(L.errorText('PURCHASE_HAS_LIVE_RETURN'))}</div>`;
+    }
+    if (L.RETURNS_ON && e.entryType === 'materialReturn' && e.isReversal !== true) {
+      extraInside += `<div class="kv"><span>سبب المرتجع</span><b>${esc(e.returnReason || '')}</b></div>`;
+      const purchase = entries.find(x => x.id === e.returnsEntryId);
+      extraInside += `<div class="kv"><span>${link(purchase, 'عرض قيد الشراء')}</span></div>`;
+      if (L.can(u, 'owner')) extraInside += `<div class="kv"><span>جهة الاسترداد</span><b>${esc(L.refundLabel(e.refundTo))}</b></div>`;
+      if (typeof e.returnQty === 'number' && Number.isFinite(e.returnQty)) extraInside += `<div class="kv"><span>الكمية</span><b class="num">${esc(String(e.returnQty))}</b></div>`;
+      if (L.can(u, 'owner') && !reversal) extraAfter += `<button type="button" class="mini" data-rev="${esc(e.id)}">عكس</button>`;
+    }
     return `${back}<div class="card">
-      <div class="kv"><span>النوع</span><b>${esc(typeLabel(e))}</b></div>
+      <div class="kv"><span>النوع</span><b>${esc(typeLabel(e))}${typeExtra}</b></div>
       <div class="kv"><span>المبلغ</span><b class="num ${cls}">${L.fmt(/** @type {number} */ (e.amount) * L.effect(e))} د.ع</b></div>
       <div class="kv"><span>المشروع</span><b>${esc(project ? project.name : '—')}</b></div>
       <div class="kv"><span>التاريخ</span><b>${esc(e.entryDate || '—')}</b></div>
@@ -916,12 +960,63 @@ const views = {
       <div class="kv"><span>الجهة</span><b>${esc(e.partyName || '—')}</b></div>
       <div class="kv"><span>سجّله</span><b>${esc(L.displayRecorder(e))}</b></div>
       <div class="kv"><span>الإرسال</span><b>${esc(syncText(e.id))}</b></div>
-      ${linked}</div>
-      ${(get(K.syncErrors, {}) || {})[/** @type {string} */ (e.id)] ? '' : `<div class="export-actions">
+      ${extraInside}${linked}</div>
+      ${extraAfter}${(get(K.syncErrors, {}) || {})[/** @type {string} */ (e.id)] ? '' : `<div class="export-actions">
         <button type="button" class="btn ghost" id="entry-print">طباعة</button>
         <button type="button" class="btn ghost" id="entry-pdf">حفظ PDF</button>
         <button type="button" class="btn ghost" id="entry-file">حفظ كملف</button>
       </div>`}` + detailPhoto(e);
+  },
+  /** @param {any} id */
+  matreturn(id) {
+    const back = `<button type="button" class="mini" id="back">رجوع</button>`;
+    const unavailable = back + '<div class="card">القيد غير متاح</div>';
+    const { u, entries, allProjects } = data();
+    const errors = get(K.syncErrors, {}) || {};
+    const purchase = entries.find(x => x.id === id);
+    if (!purchase || !L.RETURNS_ON || !L.can(u, 'owner') || !L.canRecordReturn(u, purchase, entries, errors, allProjects)) return unavailable;
+    const project = allProjects.find(/** @param {any} p */ p => p && p.id === purchase.projectId);
+    /** @type {{ id: string, name?: string }[]} */
+    const foremen = [];
+    get(K.foremen, []).forEach(/** @param {any} f */ f => {
+      if (f && window.DomSafe && DomSafe.isSafeId(f.id)) foremen.push(f);
+    });
+    if (!state.rt || state.rt.purchaseId !== id) {
+      const preferred = L.returnForemanDefault(purchase);
+      state.rt = {
+        purchaseId: id,
+        formId: uuid(),
+        amountDraft: '',
+        reason: '',
+        qty: '',
+        dest: '',
+        foremanId: foremen.some(f => f.id === preferred) ? preferred : '',
+      };
+      state.rtMsg = '';
+    }
+    const rt = state.rt;
+    const destBtn = (/** @type {string} */ key, /** @type {string} */ label) =>
+      `<button type="button" class="pill${rt.dest === key ? ' on' : ''}" data-rt-dest="${key}">${label}</button>`;
+    const foremanBlock = rt.dest === 'foreman'
+      ? '<select id="rt-foreman" class="full"><option value="">اختر خلفة لاستلام النقد</option>'
+        + foremen.map(f => '<option value="' + DomSafe.projectAttr(f.id) + '"' + (f.id === rt.foremanId ? ' selected' : '') + '>' + esc(f.name || f.id) + '</option>').join('')
+        + '</select>'
+      : '';
+    return `${back}<div class="card">
+      <div class="kv"><span>المشروع</span><b>${esc(project ? project.name : '—')}</b></div>
+      <div class="kv"><span>المبلغ</span><b class="num">${L.fmt(/** @type {number} */ (purchase.amount))} د.ع</b></div>
+      <div class="kv"><span>التاريخ</span><b>${esc(purchase.entryDate || '—')}</b></div>
+      <div class="kv"><span>الجهة</span><b>${esc(purchase.partyName || '—')}</b></div>
+      <div class="kv"><span>المتبقي للمرتجع</span><b class="num">${L.fmt(L.returnableLeft(purchase, entries, errors))} د.ع</b></div>
+    </div>
+    <label class="field">المبلغ<input id="rt-amount" class="full" inputmode="numeric" value="${esc(rt.amountDraft || '')}" placeholder="0"></label>
+    <label class="field">سبب المرتجع<input id="rt-reason" class="full" maxlength="500" value="${esc(rt.reason || '')}"></label>
+    <p class="note">مثل: زايد عن الحاجة، تالف</p>
+    <label class="field">الكمية (اختياري)<input id="rt-qty" class="full" inputmode="numeric" value="${esc(rt.qty || '')}"></label>
+    <div class="pills">${destBtn('owner', 'نقداً للمالك')}${destBtn('foreman', 'نقداً للخلفة')}${destBtn('vendorCredit', 'رصيد لنا عند البائع')}</div>
+    ${foremanBlock}
+    <button type="button" class="btn" id="rt-save">حفظ</button>
+    <div id="rt-msg" class="msg">${esc(state.rtMsg || '')}</div>`;
   },
   /** @param {any} id */
   sub(id) {
@@ -1050,7 +1145,7 @@ const views = {
       <p>هذه المبالغ غير محسوبة بأرصدة المشاريع</p>${button}</div>`;
   },
 };
-const titles = { home:'الرئيسية', entry:'قيد جديد', projects:'المشاريع', project:'', entries:'كل القيود', detail:'تفاصيل القيد', people:'الأشخاص', person:'شخص', sub:'عقد مقاول', subnew:'عقد مقاول', amend:'ملحق', rejected:'رُفض الإرسال لأن المشروع محذوف' };
+const titles = { home:'الرئيسية', entry:'قيد جديد', projects:'المشاريع', project:'', entries:'كل القيود', detail:'تفاصيل القيد', matreturn:'مرتجع مواد', people:'الأشخاص', person:'شخص', sub:'عقد مقاول', subnew:'عقد مقاول', amend:'ملحق', rejected:'رُفض الإرسال لأن المشروع محذوف' };
 
 function tabGlyph() {
   const ns = 'http://www.w3.org/2000/svg';
@@ -1131,6 +1226,12 @@ function captureForm() {
   const amAmount = $('#am-amount'); if (amAmount) state.amAmount = amAmount.value;
   const amNote = $('#am-note'); if (amNote) state.amNote = amNote.value;
   const foremanPick = $('#foreman'); if (foremanPick) state.foremanId = foremanPick.value;
+  if (state.rt) {
+    const rtAmount = $('#rt-amount'); if (rtAmount) state.rt.amountDraft = rtAmount.value;
+    const rtReason = $('#rt-reason'); if (rtReason) state.rt.reason = rtReason.value;
+    const rtQty = $('#rt-qty'); if (rtQty) state.rt.qty = rtQty.value;
+    const rtForeman = $('#rt-foreman'); if (rtForeman) state.rt.foremanId = rtForeman.value;
+  }
   const typed = $('#delete-name');
   if (typed && state.confirm && state.confirm.action === 'delete') state.confirm.typed = typed.value;
 }
@@ -1534,7 +1635,78 @@ function showReceiptNotice(kind) {
 }
 window.showReceiptLogout = showReceiptLogout;
 window.showReceiptNotice = showReceiptNotice;
-/** @param {any} text @param {any} [kind] */
+/** @param {HTMLButtonElement} b */
+function saveReturn(b) {
+  b.disabled = true;
+  state.rtMsg = '';
+  const u = me();
+  if (!L.can(u, 'owner')) {
+    state.rtMsg = L.errorText('RETURN_OWNER_ONLY');
+    b.disabled = false;
+    render();
+    return;
+  }
+  const purchaseId = state.rt ? state.rt.purchaseId : '';
+  const entriesNow = get(K.entries, []);
+  const errorsNow = get(K.syncErrors, {}) || {};
+  const projectsNow = get(K.projects, []);
+  const purchase = entriesNow.find(/** @param {any} row */ row => row && row.id === purchaseId);
+  if (!purchase || !state.rt || !L.canRecordReturn(u, purchase, entriesNow, errorsNow, projectsNow)) {
+    state.rt = null;
+    render();
+    return;
+  }
+  const amountEl = /** @type {HTMLInputElement | null} */ ($('#rt-amount'));
+  const reasonEl = /** @type {HTMLInputElement | null} */ ($('#rt-reason'));
+  const qtyEl = /** @type {HTMLInputElement | null} */ ($('#rt-qty'));
+  const foremanEl = /** @type {HTMLSelectElement | null} */ ($('#rt-foreman'));
+  const amountText = amountEl ? amountEl.value : state.rt.amountDraft;
+  const reason = reasonEl ? reasonEl.value : state.rt.reason;
+  const qtyText = qtyEl ? qtyEl.value : state.rt.qty;
+  state.rt.amountDraft = amountText;
+  state.rt.reason = reason;
+  state.rt.qty = qtyText;
+  if (foremanEl) state.rt.foremanId = foremanEl.value;
+  const parsed = L.parseAmount(amountText);
+  if (!parsed.ok) {
+    state.rtMsg = parsed.error || '';
+    b.disabled = false;
+    render();
+    return;
+  }
+  const qty = L.parseReturnQty(qtyText);
+  const refundTo = state.rt.dest;
+  const foremanId = refundTo === 'foreman' ? state.rt.foremanId : '';
+  /** @type {MakeReturnCtx} */
+  const made = {
+    user: u,
+    id: state.rt.formId,
+    amount: /** @type {number} */ (parsed.amount),
+    reason,
+    refundTo,
+    foremanId,
+    now: Date.now(),
+    deviceId,
+    entryDate: today(),
+  };
+  if (typeof qty === 'number') made.qty = qty;
+  try {
+    const entry = L.makeReturn(purchase, made);
+    commit(entry);
+  } catch (err) {
+    b.disabled = false;
+    const bag = /** @type {{ errors?: string[], message?: string }} */ (err);
+    state.rtMsg = L.errorMessage(bag.errors || [bag.message || '']);
+    render();
+    return;
+  }
+  const savedId = purchaseId;
+  state.rt = null;
+  state.rtMsg = '';
+  setFormMsg('حُفظ', 'saved');
+  location.hash = '#detail/' + savedId;
+}
+/** @param {string | undefined} text @param {string} [kind] */
 function setFormMsg(text, kind) {
   state.formMsg = text || '';
   state.formMsgKind = kind || (text ? 'error' : '');
@@ -1576,6 +1748,7 @@ function renderScreen() {
   if (v !== 'project') state.projectExportNote = '';
   if (v !== 'subnew') state.subMsg = '';
   if (v !== 'amend') state.amMsg = '';
+  if (v !== 'matreturn') { state.rt = null; state.rtMsg = ''; }
   $('#role').value = u.role;
   $('#role-label').hidden = !demoRole();
   $('#logout').hidden = !!demoRole();
@@ -1589,7 +1762,7 @@ function renderScreen() {
   if (window.AccountWork && window.AccountWork.syncTab) window.AccountWork.syncTab(u);
   const foremanTab = v === 'foremen' || v === 'foreman' || v === 'foremannew' || v === 'foremanmove';
   const accountsTab = v === 'accounts' || v === 'account';
-  const tab = accountsTab ? 'accounts' : foremanTab ? 'foremen' : (v === 'project' || v === 'entries' || v === 'sub' || v === 'subnew' || v === 'amend') ? 'projects' : (v === 'person' ? 'people' : v);
+  const tab = accountsTab ? 'accounts' : foremanTab ? 'foremen' : (v === 'project' || v === 'entries' || v === 'sub' || v === 'subnew' || v === 'amend' || v === 'matreturn') ? 'projects' : (v === 'person' ? 'people' : v);
   document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
   const projectTitle = (data().projects.find(p => p.id === arg) || {}).name || (v === 'entries' ? 'القيود' : 'مشروع');
   let heading = (v === 'project' || v === 'entries') ? projectTitle : (v === 'projects' && u.role === 'site' ? 'مشاريعي' : /** @type {Record<string, string>} */ (titles)[v]);
@@ -1653,6 +1826,9 @@ document.addEventListener('click', ev => {
   const b = /** @type {Element} */ (ev.target).closest('button'); if (!b) return;
   if (!$('#login').hidden) return;
   const u = me();
+  if (b.dataset.matreturn) { location.hash = '#matreturn/' + b.dataset.matreturn; return; }
+  if (b.dataset.rtDest && state.rt) { state.rt.dest = b.dataset.rtDest; state.rtMsg = ''; render(); return; }
+  if (b.id === 'rt-save') { saveReturn(/** @type {HTMLButtonElement} */ (b)); return; }
   if (window.AccountsView && AccountsView.onClick(/** @type {HTMLButtonElement} */ (b))) return;
   if (window.ForemenUI && ForemenUI.onClick(/** @type {HTMLButtonElement} */ (b))) return;
   if (b.dataset.type) { state.type = b.dataset.type; render(); }
@@ -1771,7 +1947,12 @@ document.addEventListener('click', ev => {
       if ($('#amt')) $('#amt').value = '';
       render();
     }
-    catch (err) { b.disabled = false; setFormMsg(/** @type {{ message?: string }} */ (err).message, 'error'); return; }
+    catch (err) {
+      b.disabled = false;
+      const bag = /** @type {{ errors?: string[], message?: string }} */ (err);
+      setFormMsg(L.errorMessage(bag.errors || [bag.message || '']), 'error');
+      return;
+    }
     if (photo && photo.bytes && typeof e.id === 'string' && window.ReceiptPhoto && ReceiptPhoto.on() && window.ReceiptStore) {
       const snap = {
         entryId: e.id,
@@ -1789,9 +1970,13 @@ document.addEventListener('click', ev => {
     }
   } else if (b.dataset.rev) {
     const all = get(K.entries, []); const orig = all.find(/** @param {any} x */ x => x.id === b.dataset.rev);
+    if (L.returnBlocksReversal(orig, all, get(K.syncErrors, {}) || {})) { alert(L.errorText('PURCHASE_HAS_LIVE_RETURN')); return; }
     const reason = prompt('سبب التصحيح:', 'خطأ في الإدخال'); if (!reason) return;
     try { commit(L.makeReversal(orig, { user: u, reason, now: Date.now(), deviceId, entryDate: today() })); render(); }
-    catch (err) { alert(/** @type {{ message?: string }} */ (err).message); }
+    catch (err) {
+      const bag = /** @type {{ errors?: string[], message?: string }} */ (err);
+      alert(L.errorMessage(bag.errors || [bag.message || '']));
+    }
   } else if (b.id === 'entry-print' || b.id === 'entry-pdf') {
     printCurrentEntry();
   } else if (b.id === 'entry-file') {
@@ -1816,7 +2001,7 @@ document.addEventListener('click', ev => {
   } else if (b.id === 'csv') {
     if (!L.canExportCSV(u)) return;
     const rows = L.countedEntries(get(K.entries, []), get(K.syncErrors, {}) || {});
-    const blob = new Blob([L.toCSV(rows, get(K.projects, []))], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([L.toCSV(rows, get(K.projects, []), get(K.foremen, []))], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'aj-ledger-' + today() + '.csv'; a.click();
   } else if (b.id === 'project-export') {
     if (!L.canExportCSV(u)) return;
@@ -1911,6 +2096,12 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('change', ev => {
   const input = /** @type {HTMLInputElement | null} */ (ev.target);
+  if (input && input.id === 'rt-foreman' && state.rt) {
+    state.rt.foremanId = input.value;
+    state.rtMsg = '';
+    render();
+    return;
+  }
   if (input && input.id === 'receipt-later') {
     if (!window.ReceiptPhoto || !ReceiptPhoto.on()) return;
     const file = input.files && input.files[0];

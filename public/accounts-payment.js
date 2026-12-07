@@ -989,6 +989,7 @@
     'sub-amount',
     'am-amount',
     'cc-deduct',
+    'rt-amount',
   ]);
 
   /**

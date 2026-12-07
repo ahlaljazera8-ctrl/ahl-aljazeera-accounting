@@ -158,7 +158,12 @@ test('flag on: label, empty errors, and the same totals CSV and balance without 
   const listed = [{ id: 'p1', name: 'School' }];
   const moves = [{ id: 'adv', foremanId: 'f1', kind: 'advance', amount: 500, isReversal: false }];
   assert.deepStrictEqual(plain(api.totals([buy])), plain(L.totals([buy])));
-  assert.equal(api.toCSV([buy], listed), L.toCSV([buy], listed));
+  const offCsv = L.toCSV([buy], listed);
+  const onLines = offCsv.split('\r\n').map((line, index) => {
+    if (!line) return line;
+    return index === 0 ? line + ',قيد الشراء المرتجع منه,جهة الاسترداد' : line + ',,';
+  });
+  assert.equal(api.toCSV([buy], listed), onLines.join('\r\n'));
   assert.deepStrictEqual(plain(api.foremanBalance('f1', /** @type {any} */ (moves), [buy], {})), plain(L.foremanBalance('f1', /** @type {any} */ (moves), [buy], {})));
 });
 
