@@ -393,6 +393,7 @@
       ledger,
       projects: /** @type {LedgerProject[]} */ (projects),
       policy: Ledger.DEFAULT_POLICY,
+      errors: get(K.syncErrors, {}) || {},
     });
     const all = errors.concat(checked);
     if (all.length) return { doc: null, errors: all };

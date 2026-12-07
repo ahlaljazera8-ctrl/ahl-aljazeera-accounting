@@ -621,3 +621,106 @@ Scratch mutants, restored after each run, never committed. 45 runs. M1–M37, M3
 | `principle-boundary-discipline`              | `RETURNS_ON` is a source constant. Tests turn it on only by evaluating a patched copy. New groupings use a `Map`. The destination check uses an array. Live returns go through `countedEntries`.                                                                                                                        |
 | `principle-test-behavior-not-implementation` | The tests assert amounts, error codes, key lists, and copied fields. The characterization pins record today's CSV and card output and do not change those functions.                                                                                                                                                    |
 | `principle-model-the-domain`                 | A return is one expense row linked to a materials purchase. The cap is the purchase amount minus live returns. Cash to a foreman is the same row with `foremanId`. Vendor credit groups by the trimmed vendor text and does not merge a blank name. Option A and the label «مرتجع مواد» are `AGREEMENTS.md:193`.        |
+
+## Materials return R4
+
+This file does not say the app is pstack-compliant. Unlike the R1 block above, CSV column sets are edited: two columns in the home and project files, one in the summary file, all flag-gated. `const RETURNS_ON = false;` stays the one source literal. `RECEIPTS_ON` stays false. `foremanBalance` is byte-untouched. `firestore.rules` and `storage.rules` are not edited. Nothing is deployed.
+
+Plan r5 sha256 `955496b764c907e20774b6b30a607bde3f1aa66c00ec108ed69fe3e08a83950f`. Review of that plan sha256 `d020c7576e7b97e5df0a9517cc99d105baf36680b4a18bb01c6fe7eedefce75e` (APPROVE of the plan only). Brief r1 review sha256 `40e7cf6780b49abd5b8f2e16b132b5c82dcd5f893d4c769e9103e0fa68d77065`.
+
+On this head `npm test` printed `# tests 949`, `# pass 949`, `# fail 0`. The unit floor is 949 (was 928). The browser run printed `browser checks: 376/376 passed`. The browser floor is 376 (was 347). The emulator floor stays 394. This slice adds no emulator test. `APP_VERSION` and `sw.js` `VERSION` are `aj-p0-v102`.
+
+Scratch mutants, restored after each run, never committed. MR69 was removed in plan r5 and was not run. U21 was removed in plan r5 and was not added. MR7 is 19 one-character edits of the approved texts, each killed by U1.
+
+| Mutant | Test that killed it |
+| ------ | ------------------- |
+| MR1 | U14 |
+| MR2 | U8 |
+| MR3 | U9 |
+| MR4 | U8 |
+| MR5 | U8 |
+| MR6 | U2 |
+| MR7 | U1, 19 times |
+| MR8 | U3 |
+| MR9 | U3 |
+| MR10 | U4 |
+| MR11 | U4 |
+| MR12 | U4, refused return equal to the purchase |
+| MR13 | U4 |
+| MR14 | U4 |
+| MR15 | O2 |
+| MR16 | O3 |
+| MR17 | O7b |
+| MR18 | U11 |
+| MR19 | U7 |
+| MR20 | U7 |
+| MR21 | U7 |
+| MR22 | U7, receiver id `constructor` |
+| MR23 | U10 |
+| MR24a | U10 |
+| MR24b | U10 |
+| MR25 | U10 |
+| MR26 | U10 |
+| MR27 | F2 |
+| MR28 | O10 |
+| MR29 | U13 |
+| MR30 | `return errors are ASCII codes and each code is reachable` |
+| MR31 | U6 |
+| MR32 | O6 |
+| MR33 | U4 |
+| MR34 | O11 |
+| MR35 | O7 |
+| MR36 | O12 |
+| MR37 | O12 |
+| MR38 | O15 |
+| MR39 | U6 |
+| MR40 | O14 |
+| MR41 | O7 |
+| MR42 | O4 |
+| MR43 | U17, the flag-off card bytes |
+| MR44 | U15 |
+| MR45 | O7, the purchase «عكس» button is gone |
+| MR46 | O13 |
+| MR47 | U8 |
+| MR48 | O14 |
+| MR49 | O12 |
+| MR50 | O6, the return message was not in `#rt-msg` |
+| MR51 | O5b |
+| MR52 | O6, leaving the screen kept the form |
+| MR53 | U18 |
+| MR54 | U9 |
+| MR55 | O19 |
+| MR56 | U18 |
+| MR57 | U18 |
+| MR58 | U19 |
+| MR59 | U19 |
+| MR60 | U19 |
+| MR61 | U19 |
+| MR62 | U19 |
+| MR63 | U17 |
+| MR64 | U16 |
+| MR65 | U17, including the stored-return flag-off card |
+| MR66 | U17 |
+| MR67 | U16 |
+| MR68 | U20 |
+| MR69 | removed in r5, not run |
+| MR70 | U22 |
+| MR71 | U17 |
+| MR72 | U17 |
+| MR73 | U17 |
+| MR74 | U20, flag off with a stored return row |
+| MR75 | U17 |
+
+| Skill | This pull request |
+| ----- | ----------------- |
+| `architect` | Approved plan r5 and the reviews named above. |
+| `blast-radius` | Callers of `toCSV`, `projectExportToCSV`, `foremanBalance`, and `entryRow` checked. Flag-off sameness is F1–F4, U14, U15, U22, and the flag-off halves of U8, U9, and U20. Foreman-figure consumers in §8.2 (`figures()` and its three other callers, the custody and summary CSV, `foremenOf`) checked. |
+| `principle-prove-it-works` | Red-on-base for the new names, exact floors 949 / 376 / 394, and the mutant table above. |
+| `principle-test-behavior-not-implementation` | Browser cases O1–O19. U21 was removed in r5. U11 is the one wiring exception, because `accounts-reclass.js` passes `errors` on a labour reversal that does not read them today. |
+| `principle-encode-lessons-in-structure` | Golden sha gate U15, `foremanBalance` source pin U22, the version guard, `AMOUNT_FIELD_IDS` equality, and the `matreturn` entry in `GUARD_ARGS`. |
+| `principle-boundary-discipline` | Error codes stay ASCII in `validateEntry`. Arabic is applied by `errorMessage` at the screen. `parseReturnQty` parses the quantity box once. |
+| `principle-make-operations-idempotent` | `state.rt.formId` and the disabled save button give one row per form (O16). |
+| `interrogate` | «ناقصة», as on `main`. Not run for R4. |
+| `arena` | Banned. Not run. |
+| `setup-pstack` | «ناقصة», as on `main`. |
+| `principle-never-block-on-the-human` | «ناقصة», as on `main`. |

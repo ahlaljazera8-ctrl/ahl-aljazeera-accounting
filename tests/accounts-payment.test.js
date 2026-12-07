@@ -1679,6 +1679,7 @@ test('amount field ids are exactly the grouped set', () => {
     'sub-amount',
     'am-amount',
     'cc-deduct',
+    'rt-amount',
   ]);
 });
 

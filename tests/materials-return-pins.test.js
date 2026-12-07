@@ -163,7 +163,7 @@ test('foreman custody rows use the return label and a positive custody effect', 
   assert.ok(csv.startsWith('\uFEFF' + Off.FOREMAN_CUSTODY_COLS.join(',')));
 });
 
-test('foreman card spent is 800,000 with no minus', () => {
+test('foreman card: spent is real expenses, cash back is its own line', () => {
   const store = {
     foremen: [{ id: 'f1', docType: 'foreman', name: 'Hassan', projectId: 'p1' }],
     foremanMoves: [],
@@ -207,14 +207,20 @@ test('foreman card spent is 800,000 with no minus', () => {
     lastSyncAt: () => 0,
     formatSyncTime: () => '',
   });
-  const label = 'مجموع المصروف';
+  const fig = On.foremanBalance('f1', store.foremanMoves, store.entries, store.syncErrors);
+  const held = fig.state === 'owed' ? fig.owedToForeman : fig.remaining;
   for (const html of [views.foremen(), views.foreman('f1')]) {
-    const at = html.indexOf('<span>' + label + '</span>');
+    const at = html.indexOf('<span>مجموع المصروف</span>');
     assert.notEqual(at, -1);
     const cell = html.slice(at, html.indexOf('</div>', at));
-    assert.match(cell, /800,000/);
+    assert.match(cell, /1,000,000/);
     assert.equal(cell.includes('\u2212'), false);
     assert.equal(cell.includes('-'), false);
+    const cashAt = html.indexOf('<span>نقد مرتجع مستلم</span>');
+    assert.notEqual(cashAt, -1);
+    const cashCell = html.slice(cashAt, html.indexOf('</div>', cashAt));
+    assert.match(cashCell, /200,000/);
+    assert.match(html, new RegExp(On.fmt(held).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }
 });
 

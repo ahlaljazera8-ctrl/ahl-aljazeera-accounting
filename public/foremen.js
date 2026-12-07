@@ -112,18 +112,58 @@
   function figures(foremanId, moveRows, entryRows, errors) {
     const fig = Ledger.foremanBalance(foremanId, moveRows, entryRows, errors);
     let advances = 0;
-    let spent = 0;
     for (const move of moveRows) {
       if (!move || !move.id || (Object.hasOwn(errors, move.id) && errors[move.id]) || move.foremanId !== foremanId || move.kind !== 'advance') continue;
       if (typeof move.amount !== 'number' || !Number.isFinite(move.amount)) continue;
       advances += move.amount * Ledger.moveSign(move);
     }
+    /** @type {LedgerEntry[]} */
+    const expenseRows = [];
     for (const row of entryRows) {
       if (!row || !row.id || (Object.hasOwn(errors, row.id) && errors[row.id]) || row.foremanId !== foremanId || row.direction !== 'expense') continue;
       if (typeof row.amount !== 'number' || !Number.isFinite(row.amount)) continue;
-      spent += row.amount * Ledger.effect(row);
+      expenseRows.push(row);
     }
-    return { fig, advances, spent };
+    const split = Ledger.custodySplit(expenseRows);
+    return { fig, advances, spent: split.spent, cashBack: split.cashBack };
+  }
+
+  /**
+   * @param {number} cashBack
+   * @param {RenderApi} screen
+   * @returns {string}
+   */
+  function cashLine(cashBack, screen) {
+    if (cashBack === 0) return '';
+    return '<div class="kv"><span>نقد مرتجع مستلم</span>' + screen.money(cashBack) + '</div>';
+  }
+
+  /**
+   * @param {string} text
+   * @returns {string}
+   */
+  function clipReason(text) {
+    const raw = text == null ? '' : String(text);
+    return raw.length > 60 ? raw.slice(0, 60) + '…' : raw;
+  }
+
+  /**
+   * @param {string} foremanId
+   * @param {RenderApi} screen
+   * @returns {string}
+   */
+  function returnNotes(foremanId, screen) {
+    if (!Ledger.RETURNS_ON) return '';
+    const notes = Ledger.foremanReturnNotes(foremanId, entries(), syncErrors());
+    return notes.map(note => {
+      if (note.kind === 'owner') {
+        return '<div class="note" data-fm-return-kind="owner">مرتجع مواد من هذه العهدة: النقد استلمه المالك</div>';
+      }
+      const person = people().find(item => item && item.id === note.receiverId);
+      const name = person && person.name ? person.name : note.receiverId;
+      const attr = DomSafe.projectAttr(note.receiverId);
+      return '<div class="note" data-fm-return-kind="foreman" data-fm-return-receiver="' + attr + '">مرتجع مواد من هذه العهدة: النقد استلمه ' + screen.esc(name) + '</div>';
+    }).join('');
   }
 
   /** @param {Foreman | undefined} person */
@@ -149,13 +189,14 @@
       const line = state === 'owed' ? 'مستحق للخلفة' : state === 'holding' ? 'المتبقي معه' : 'الرصيد';
       const shown = state === 'owed' ? sum.fig.owedToForeman : state === 'holding' ? sum.fig.remaining : 0;
       const rule = state === 'owed' ? ' fm-rule owe' : state === 'holding' ? ' fm-rule hold' : '';
-      const latest = entryRows.filter(row => row && row.foremanId === person.id && row.entryDate).map(row => String(row.entryDate)).sort().pop();
+      const latest = entryRows.filter(row => row && row.foremanId === person.id && row.entryDate && !(Ledger.RETURNS_ON && row.entryType === 'materialReturn')).map(row => String(row.entryDate)).sort().pop();
       const when = latest ? '<div class="note">آخر مصروف <bdi class="num">' + screen.esc(latest) + '</bdi></div>' : '';
       return '<a class="card proj" href="' + href('foreman', person.id) + '"><div class="subhead"><h2>' + screen.esc(person.name || '') + '</h2>' + badge + '</div>'
         + (person.note ? '<div class="note">' + screen.esc(person.note) + '</div>' : '')
         + when
         + '<div class="kv"><span>السلف</span>' + screen.money(sum.advances) + '</div>'
         + '<div class="kv"><span>مجموع المصروف</span>' + screen.money(sum.spent) + '</div>'
+        + cashLine(sum.cashBack, screen)
         + '<div class="kv' + rule + '"><span>' + line + '</span>' + screen.money(shown, state === 'owed' ? 'fm-owe' : state === 'holding' ? 'fm-hold' : '') + '</div></a>';
     }).join('');
     const user = me();
@@ -202,8 +243,10 @@
       + (person.note ? '<div class="note">' + screen.esc(person.note) + '</div>' : '')
       + explain
       + gone
+      + returnNotes(id, screen)
       + '<div class="kv"><span>السلف</span>' + screen.money(sum.advances) + '</div>'
       + '<div class="kv"><span>مجموع المصروف</span>' + screen.money(sum.spent) + '</div>'
+      + cashLine(sum.cashBack, screen)
       + balance + '</div>'
       + settle + spend + advance + ret
       + history(id, screen);
@@ -227,13 +270,24 @@
       const note = move.note ? screen.esc(move.note) + ' · ' : '';
       return '<div class="entry"><div class="meta"><span>' + label + '</span><small>' + note + '<bdi class="num">' + screen.esc(move.date || '') + '</bdi></small></div><span class="num ' + cls + '">' + Ledger.fmt((move.amount || 0) * sign) + '</span>' + rev + '</div>';
     }).join('');
-    const spentHtml = spent.map(row => {
+    const expenseRows = Ledger.RETURNS_ON ? spent.filter(row => row.entryType !== 'materialReturn') : spent;
+    const cashRows = Ledger.RETURNS_ON ? spent.filter(row => row.entryType === 'materialReturn') : [];
+    const liveCash = cashRows.some(row => row.isReversal !== true && !cashRows.some(other => other.isReversal === true && other.reversesEntryId === row.id));
+    const spentHtml = expenseRows.map(row => {
       const sign = Ledger.effect(row);
       const when = row.entryDate == null ? '' : String(row.entryDate);
       return '<div class="entry"><div class="meta"><span>' + screen.esc(row.description || 'مصروف') + '</span><small><bdi class="num">' + screen.esc(when) + '</bdi></small></div><span class="num">' + Ledger.fmt((row.amount || 0) * sign * -1) + '</span></div>';
     }).join('');
+    const cashHtml = cashRows.map(row => {
+      const when = row.entryDate == null ? '' : String(row.entryDate);
+      const label = (row.isReversal ? 'تصحيح (قيد عكسي) · ' : '') + 'مرتجع مواد';
+      const reason = row.returnReason ? screen.esc(clipReason(String(row.returnReason))) + ' · ' : '';
+      return '<div class="entry"><div class="meta"><span>' + label + '</span><small>' + reason + '<bdi class="num">' + screen.esc(when) + '</bdi></small></div><span class="num">' + Ledger.fmt((row.amount || 0) * Ledger.effect(row) * -1) + '</span></div>';
+    }).join('');
+    const cashCard = liveCash && cashHtml ? '<div class="card"><h2>نقد مرتجع مستلم</h2>' + cashHtml + '</div>' : '';
     return '<div class="card"><h2>السلف</h2>' + (moveHtml || '<div class="note">لا توجد سلف.</div>') + '</div>'
-      + '<div class="card"><h2>المصاريف</h2>' + (spentHtml || '<div class="note">لا توجد مصاريف.</div>') + '</div>';
+      + '<div class="card"><h2>المصاريف</h2>' + (spentHtml || '<div class="note">لا توجد مصاريف.</div>') + '</div>'
+      + cashCard;
   }
 
   /** @param {string} [arg] */

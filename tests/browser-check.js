@@ -14,11 +14,12 @@ function assertHashLanded(expected, actual) {
 // routeList, checkTokens, SKIP, seedLocal, resetLocal, and guard follow PLAN-r3 §5c.
 const GUARD_PAGE = String.raw`
 (() => {
-  const AMOUNT_IDS = ['cp-amount','cp-return','cp-refund','amt','fm-amount','cw-lump','cw-rate','cw-day','cw-mile','contract','sub-amount','am-amount','cc-deduct','cs-amount'];
+  const AMOUNT_IDS = ['cp-amount','cp-return','cp-refund','amt','fm-amount','cw-lump','cw-rate','cw-day','cw-mile','contract','sub-amount','am-amount','cc-deduct','cs-amount','rt-amount'];
   const SEEDED_QTY = 12000;
   const NON_AMOUNT_IDS = { 'am-date':'date', 'statement-from':'date', 'cw-qty':'qty (M3)', 'cw-days':'days (M3)', 'cw-per':'unit qty', 'cw-unit':'unit name',
     'person-uid':'uid', 'person-name':'name', 'person-email':'email', 'person-active':'checkbox', 'party':'name', 'party-name':'name', 'sub-name':'name',
-    'fm-name':'name', 'fm-person-note':'note', 'fm-note':'note', 'am-note':'note', 'cw-reason':'reason', 'cc-reason':'reason', 'cc-ded-reason':'reason', 'cc-sup-qty':'qty', 'delete-name':'project name' };
+    'fm-name':'name', 'fm-person-note':'note', 'fm-note':'note', 'am-note':'note', 'cw-reason':'reason', 'cc-reason':'reason', 'cc-ded-reason':'reason', 'cc-sup-qty':'qty', 'delete-name':'project name',
+    'rt-reason':'reason', 'rt-qty':'qty', 'rt-foreman':'select' };
   const DATE = /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}(:\d{2})?)?$/;
   const TIME = /^\d{2}:\d{2}:\d{2}$/;
   const ID_SHAPE = /^(?=.*[A-Za-z_-])[A-Za-z0-9_-]{1,64}$/;
@@ -142,7 +143,7 @@ const GUARD_PAGE = String.raw`
 
 const GUARD_ARGS = {
   home: [''], entry: ['', 'p-school'], projects: [''], project: ['@links:#project/'], entries: ['p-school'],
-  people: [''], person: ['@links:#person/'], detail: ['seed-1', 'seed-3', '@newEntry'], sub: ['@links:#sub/'], subnew: ['p-school'],
+  people: [''], person: ['@links:#person/'], detail: ['seed-1', 'seed-3', '@newEntry'], matreturn: ['seed-1'], sub: ['@links:#sub/'], subnew: ['p-school'],
   amend: ['@links:#amend/'], rejected: [''], foremen: [''], foreman: ['@links:#foreman/'], foremannew: [''], foremanmove: ['@fm'],
   accounts: [''], account: ['@links:#account/'], contractor: ['', '@links:#contractor/', 'new'],
 };
@@ -4812,6 +4813,8 @@ let chrome;
   })()`);
   if (!(b3 && b3.delta === 800000)) console.log('r1 B3 ' + JSON.stringify(b3));
   check('r1 B3: site today spent moves by 800,000', !!(b3 && b3.before != null && b3.delta === 800000 && !b3.error));
+  const { runReturnsBrowser } = require('./materials-return-browser.js');
+  await runReturnsBrowser({ port: debugPort, check, base: BASE });
   const p = results.filter(r => r[1]).length; console.log(`browser checks: ${p}/${results.length} passed`);
   ws.close(); chrome.kill(); process.exit(p === results.length ? 0 : 1);
 })().catch(e => { console.error(e); if (chrome) chrome.kill(); process.exit(2); });
