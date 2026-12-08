@@ -803,3 +803,19 @@ On the base `66562e49`, `npm test` printed `tests 959`, `pass 959`, `fail 0`. On
 | `principle-encode-lessons-in-structure` | The rule "Keep this identical to .cursor/rules/pstack-models.mdc; edit both together" (`AGENTS.md:74`) was prose only. `tests/models-table.test.js` fails when the two copies of the models table differ. |
 | `principle-laziness-protocol`           | No content of `AGENTS.md` or `.cursor/rules/pstack-models.mdc` changes. The fix is one new test and one list entry in `package.json`.                                                                     |
 | `principle-prove-it-works`              | Scratch mutants in throwaway copies: a changed model, a deleted or added role line, reordered lines, a trailing space and CRLF line endings in one copy each fail the new test.                           |
+
+## Weed W6
+
+Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». The 81-row counts above stay as they are. `public/` is not edited, so `public/sw.js` `VERSION` stays. Nothing is deployed. `firestore.rules` and `storage.rules` are not edited. CSV helpers are not edited. No new Arabic string. `RETURNS_ON` stays false. Do not merge. Do not deploy.
+
+Ameer 2026-12-08 10:38 Baghdad (AGREEMENTS.md:228, verbatim): «لا، كل PR يحدّث ملف الجرد». So this block is added, as the `## Weed W1`, `## Weed W3` and `## Weed W7` blocks above were.
+
+Line 3 of this file states the counts of the three skill tables (Principles, Playbooks and the other skills, Playbooks bundled in poteto-mode). `tests/inventory-header.test.js` fails when that header and the Status column of those tables disagree. No row status and no header count changes: the 35 «ناقصة» rows are Ameer's call. The unit list in `package.json` gains `tests/inventory-header.test.js`. The three CI floors stay 950 / 378 / 394.
+
+On the base `6cee42a1`, `npm test` printed `tests 961`, `pass 961`, `fail 0`. On a throwaway copy with this change it printed `tests 963`, `pass 963`, `fail 0` (two new tests).
+
+| Skill                                   | This pull request                                                                                                                                           |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `principle-encode-lessons-in-structure` | The header counts on line 3 and the Status column of the skill tables were kept in step by hand. `tests/inventory-header.test.js` fails when they disagree. |
+| `principle-laziness-protocol`           | No row status and no header count changes. The fix is one new test and one list entry in `package.json`.                                                    |
+| `principle-prove-it-works`              | Scratch mutants in throwaway copies: a header count changed, a row status changed and a row deleted each fail the new test.                                 |
