@@ -471,10 +471,9 @@ test.describe('materials return ui', { concurrency: 1 }, () => {
     const sw = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
     const version = sw.match(/const VERSION = '([^']+)'/)[1];
     assert.equal(Off.APP_VERSION, version);
-    assert.equal(version, 'aj-p0-v102');
-    for (const file of ['tests/shell-cache.test.js', 'tests/webkit-upgrade.test.js']) {
-      assert.equal(fs.readFileSync(path.join(ROOT, file), 'utf8').includes('aj-p0-v101'), false);
-      assert.ok(fs.readFileSync(path.join(ROOT, file), 'utf8').includes('aj-p0-v102'));
+    assert.match(version, /^aj-p0-v[0-9]+$/);
+    for (const file of ['tests/shell-cache.test.js', 'tests/webkit-upgrade.test.js', 'tests/materials-return-ui.test.js']) {
+      assert.equal(/aj-p0-v[0-9]+/.test(fs.readFileSync(path.join(ROOT, file), 'utf8')), false, file + ' must read the sw version, not hard-code it');
     }
   });
 

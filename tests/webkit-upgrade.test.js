@@ -15,8 +15,10 @@ const { initializeTestEnvironment } = require('@firebase/rules-unit-testing');
 
 const ROOT = path.join(__dirname, '..');
 const NEW = process.env.AJ_NEW_ROOT || path.join(ROOT, 'public');
-// Q5: next free number at rebase. Date fix is v59 and export is v60, so this pin is v61 and stays renumberable.
-const MARK = 'aj-p0-v102';
+const NEW_SW = fs.readFileSync(path.join(NEW, 'sw.js'), 'utf8');
+const NEW_VERSION = NEW_SW.match(/const VERSION = '(aj-p0-v[0-9]+)'/);
+if (!NEW_VERSION) throw new Error('no aj-p0-v VERSION in ' + path.join(NEW, 'sw.js'));
+const MARK = NEW_VERSION[1];
 const PROJECT_ID = 'p-webkit';
 const PASS = 'emulator-only-pass';
 const WEB = ['index.html', 'app.js', 'sw.js', 'style.css', 'ledger.js', 'sync.js', 'firebase-config.js', 'manifest.json', 'icon.svg'];
