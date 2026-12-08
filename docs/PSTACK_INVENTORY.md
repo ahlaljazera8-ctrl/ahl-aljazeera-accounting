@@ -819,3 +819,19 @@ On the base `6cee42a1`, `npm test` printed `tests 961`, `pass 961`, `fail 0`. On
 | `principle-encode-lessons-in-structure` | The header counts on line 3 and the Status column of the skill tables were kept in step by hand. `tests/inventory-header.test.js` fails when they disagree. |
 | `principle-laziness-protocol`           | No row status and no header count changes. The fix is one new test and one list entry in `package.json`.                                                    |
 | `principle-prove-it-works`              | Scratch mutants in throwaway copies: a header count changed, a row status changed and a row deleted each fail the new test.                                 |
+
+## Weed W2
+
+Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». The 81-row counts above stay as they are. `public/sw.js` `VERSION` and `Ledger.APP_VERSION` move from `aj-p0-v102` to `aj-p0-v103` because `public/` changed. Nothing is deployed. `firestore.rules` and `storage.rules` are not edited. CSV helpers are not edited. No new Arabic string. `RETURNS_ON` is not touched, and no `SUPPLY_ON` exists. Do not merge. Do not deploy.
+
+Ameer 2026-12-08 10:38 Baghdad (AGREEMENTS.md:228, verbatim): «لا، كل PR يحدّث ملف الجرد». Ameer 2026-12-08 16:19 Baghdad (verbatim, via EA): «كمّل W2، خطة أولاً بدون نشر وبدون لمس توريد المواد». So this block is added, as the `## Weed W1`, `## Weed W3`, `## Weed W7` and `## Weed W6` blocks above were.
+
+W2 removes two copies of the HTML escape. `public/accounts-correct.js` and `public/accounts-reclass.js` each had a copy that did not escape the apostrophe. Both now call `DomSafe.escapeHtml`, so an apostrophe prints as `&#39;` there, which the page shows as the same apostrophe. `tests/escape-copies.test.js` names the seven copies that remain and fails on a new one, and pins the three `Asia/Baghdad` clock sites and the one site with no zone. No file of the material-supply plan is edited, and the only line in `public/ledger.js` that moves is `APP_VERSION`.
+
+On the base `41af5953`, `npm test` printed `tests 963`, `pass 963`, `fail 0`. On a throwaway copy with this change it printed `tests 971`, `pass 971`, `fail 0` (six new tests in `tests/escape-copies.test.js` and two apostrophe tests). The unit list in `package.json` gains `tests/escape-copies.test.js`. The three CI floors stay 950 / 378 / 394.
+
+| Skill                                   | This pull request                                                                                                                                                                                 |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `principle-boundary-discipline`         | The escape of user text into HTML is one function at one boundary, `DomSafe.escapeHtml`. Two weaker copies are deleted and the remaining seven are named and counted.                             |
+| `principle-encode-lessons-in-structure` | A new copy of the escape, or a new clock reader in `public/`, fails `tests/escape-copies.test.js` instead of waiting for a review to notice it.                                                   |
+| `principle-prove-it-works`              | Scratch mutants in throwaway copies: an old copy put back, a weaker body, a new copy in `public/app.js`, a changed zone, a new formatter and a missed version bump each fail a test or the guard. |

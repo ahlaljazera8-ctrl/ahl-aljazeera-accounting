@@ -1351,3 +1351,20 @@ test('toRemote never sends createdAtDevice for the correction kinds', () => {
     assert.equal(remote.id, raw.id, raw.id);
   }
 });
+
+test("W2 an apostrophe in the typed reason prints as &#39; in the reason box", () => {
+  reset();
+  store.agreements = [agreement()];
+  store.accountTxns = [labor(M2, { qty: 4 }), approval('appr_' + M2, M2, 100000)];
+  const view = installAll();
+  withStart('2026-11-01', () => {
+    setFields({ 'cc-reason': 'O\'Brien "q" <b> & x\' onmouseover=\'y' });
+    const page = open(view);
+    assert.equal(page.includes('id="cc-reason"'), true);
+    assert.equal(
+      page.includes('id="cc-reason" class="full" maxlength="500" value="O&#39;Brien &quot;q&quot; &lt;b&gt; &amp; x&#39; onmouseover=&#39;y"'),
+      true,
+    );
+    assert.equal(page.includes("'"), false);
+  });
+});

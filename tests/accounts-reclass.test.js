@@ -847,3 +847,12 @@ test('stillOwedReversal passes stored sync errors into validateEntry', () => {
     Ledger.validateEntry = original;
   }
 });
+
+test("W2 an apostrophe in a party name or description prints as &#39; and cannot open an attribute", () => {
+  reset();
+  store.entries = [labour('e80', { partyName: "O'Brien", description: "x' onmouseover='alert(1)" })];
+  const page = boot();
+  assert.match(page, /<div>O&#39;Brien<\/div>/);
+  assert.match(page, /<div>x&#39; onmouseover=&#39;alert\(1\)<\/div>/);
+  assert.equal(page.includes("'"), false);
+});
