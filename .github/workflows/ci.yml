@@ -37,12 +37,8 @@ jobs:
           else
             bash scripts/sw-version-guard.sh HEAD^
           fi
-      - name: lint
-        run: npm run lint
-      - name: format
-        run: npm run format:check
-      - name: typecheck
-        run: npm run typecheck
+      - name: check
+        run: npm run check
 
   ledger:
     name: ledger tests
