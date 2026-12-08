@@ -85,11 +85,7 @@
 
   /** @param {unknown} value @returns {string} */
   function esc(value) {
-    return String(value == null ? '' : value)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+    return DomSafe.escapeHtml(value);
   }
 
   /** @param {number | undefined} amount */

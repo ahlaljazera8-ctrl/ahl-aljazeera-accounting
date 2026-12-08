@@ -114,14 +114,11 @@
   }
 
   /**
-   * @param {string} raw
+   * @param {unknown} raw
+   * @returns {string}
    */
   function esc(raw) {
-    return String(raw == null ? '' : raw)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+    return DomSafe.escapeHtml(raw);
   }
 
   /**
