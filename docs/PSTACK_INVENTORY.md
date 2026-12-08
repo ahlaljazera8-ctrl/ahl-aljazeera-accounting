@@ -787,3 +787,19 @@ On the base `ef246338`, `npm test` printed `tests 956`, `pass 956`, `fail 0`. On
 | `principle-laziness-protocol`           | One local command, `npm run check`, replaces three commands. CI runs the same script, so there is one definition of the quality gates.                                                                                                                                                |
 | `principle-encode-lessons-in-structure` | The three quality steps were written twice, in `package.json` and in `ci.yml`. `tests/check-script.test.js` fails if `ci.yml` goes back to its own `npm run lint`, `npm run format:check` or `npm run typecheck` step, or if the `check` script stops running one of the three gates. |
 | `principle-prove-it-works`              | Scratch copies: a badly formatted Markdown file, an unused variable and a type error each make `npm run check` exit 1. When format and typecheck both fail, the log shows all three gates ran. Mutants of the `check` script and of the `ci.yml` step fail a named test.              |
+
+## Weed W7
+
+Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». The 81-row counts above stay as they are. `public/` is not edited, so `public/sw.js` `VERSION` stays. Nothing is deployed. `firestore.rules` and `storage.rules` are not edited. CSV helpers are not edited. No new Arabic string. `RETURNS_ON` stays false. Do not merge. Do not deploy.
+
+Ameer 2026-12-08 10:38 Baghdad (AGREEMENTS.md:228, verbatim): «لا، كل PR يحدّث ملف الجرد». So this block is added, as the `## Weed W1` and `## Weed W3` blocks above were.
+
+The pstack models table exists twice: the fenced block under `## pstack models` in `AGENTS.md` (lines 77-94) and the body of `.cursor/rules/pstack-models.mdc` from its `# budget` line to the end (lines 7-24). `tests/models-table.test.js` fails when the two copies differ. `AGENTS.md` and `.cursor/rules/pstack-models.mdc` are not edited. The unit list in `package.json` gains `tests/models-table.test.js`. `claude-opus` was removed from both tables earlier (#130). The three CI floors stay 950 / 378 / 394.
+
+On the base `66562e49`, `npm test` printed `tests 959`, `pass 959`, `fail 0`. On a throwaway copy with this change it printed `tests 961`, `pass 961`, `fail 0` (two new tests).
+
+| Skill                                   | This pull request                                                                                                                                                                                         |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `principle-encode-lessons-in-structure` | The rule "Keep this identical to .cursor/rules/pstack-models.mdc; edit both together" (`AGENTS.md:74`) was prose only. `tests/models-table.test.js` fails when the two copies of the models table differ. |
+| `principle-laziness-protocol`           | No content of `AGENTS.md` or `.cursor/rules/pstack-models.mdc` changes. The fix is one new test and one list entry in `package.json`.                                                                     |
+| `principle-prove-it-works`              | Scratch mutants in throwaway copies: a changed model, a deleted or added role line, reordered lines, a trailing space and CRLF line endings in one copy each fail the new test.                           |
