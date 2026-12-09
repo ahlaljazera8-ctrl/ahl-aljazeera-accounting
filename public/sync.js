@@ -137,6 +137,10 @@
       }
       if (doc.entryType === 'subcontractor' && doc.subcontractId) out.subcontractId = doc.subcontractId;
       if (doc.foremanId) out.foremanId = doc.foremanId;
+      if (supplyOn() && purchaseQtyOk(doc.qty) && purchaseUnitOk(doc.unit)) {
+        out.qty = doc.qty;
+        out.unit = doc.unit;
+      }
       return out;
     }
     if (typeof doc.agreedOn === 'string' && doc.projectId && !doc.currency) {
@@ -157,6 +161,30 @@
     const win = /** @type {Window} */ (/** @type {unknown} */ (globalThis));
     return win.Ledger.MAX_AMOUNT_IQD;
   })();
+
+  // Read at call time so a vm-patched ledger in require.cache is the one that counts.
+  function supplyOn() {
+    if (typeof module === 'object' && module.exports) return require('./ledger.js').SUPPLY_ON === true;
+    const win = /** @type {Window} */ (/** @type {unknown} */ (globalThis));
+    return win.Ledger.SUPPLY_ON === true;
+  }
+
+  /**
+   * @param {unknown} qty
+   * @returns {qty is number}
+   */
+  function purchaseQtyOk(qty) {
+    return typeof qty === 'number' && Number.isSafeInteger(qty) && qty >= 1 && qty <= 100000000;
+  }
+
+  /**
+   * @param {unknown} unit
+   * @returns {unit is string}
+   */
+  function purchaseUnitOk(unit) {
+    return typeof unit === 'string' && unit.length >= 1 && unit.length <= 40 && unit === unit.trim();
+  }
+
   const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
   /** @param {SyncDoc | null | undefined} doc @returns {number | null} */

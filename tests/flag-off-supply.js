@@ -55,6 +55,7 @@ FixedDate.now = function now() {
 FixedDate.parse = RealDate.parse;
 FixedDate.UTC = RealDate.UTC;
 FixedDate.prototype = RealDate.prototype;
+// The Date and globals swap at require time is safe because node --test runs each test file in its own process, and nothing may require this script into a shared process.
 root.Date = FixedDate;
 root.today = function today() {
   const date = new RealDate(FixedDate.now());
@@ -147,11 +148,10 @@ function load(data) {
 
 /**
  * The snapshot test calls this and compares the string. It does not write a file.
- * @param {object} [fixtureOverride]
  * @returns {string}
  */
-function capture(fixtureOverride) {
-  const data = /** @type {FlagOffFixture} */ (fixtureOverride || fixture);
+function capture() {
+  const data = /** @type {FlagOffFixture} */ (fixture);
   load(data);
   const filter = { partyId: data.partyId, projectId: data.projectId, syncErrors: /** @type {Record<string, unknown>} */ ({}) };
   const balances = Accounts.balances(data.accountTxns, filter);
@@ -222,6 +222,6 @@ function capture(fixtureOverride) {
   ].join('');
 }
 
-module.exports = { capture, stable };
+module.exports = { capture };
 
 if (require.main === module) process.stdout.write(capture());

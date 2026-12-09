@@ -293,6 +293,8 @@ interface LedgerEntry {
   deviceId?: unknown;
   subcontractId?: string;
   foremanId?: string;
+  qty?: number;
+  unit?: string;
   returnsEntryId?: string;
   refundTo?: string;
   returnReason?: string;
@@ -780,6 +782,7 @@ interface LedgerApi {
   REJECTED_HEADERS: readonly string[];
   westernDigits(value: unknown): string;
   RETURNS_ON: boolean;
+  SUPPLY_ON: boolean;
   makeReturn(purchase: LedgerEntry, ctx: MakeReturnCtx): LedgerEntry;
   returnableLeft(
     purchase: LedgerEntry,

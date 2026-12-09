@@ -986,9 +986,9 @@ function commitAccountFlush(result) {
 function adoptEntry(local, remote) {
   const src = window.Sync.fromRemote(remote || {});
   const next = Object.assign({}, local);
-  ['projectId', 'direction', 'entryType', 'amount', 'currency', 'entryDate', 'isReversal', 'reversesEntryId', 'reversalReason', 'createdBy', 'createdByName', 'description', 'partyName', 'subcontractId', 'foremanId', 'deviceId', 'createdAtDevice', 'createdAtServer'].forEach(k => {
+  ['projectId', 'direction', 'entryType', 'amount', 'currency', 'entryDate', 'isReversal', 'reversesEntryId', 'reversalReason', 'createdBy', 'createdByName', 'description', 'partyName', 'subcontractId', 'foremanId', 'deviceId', 'createdAtDevice', 'createdAtServer', 'qty', 'unit'].forEach(k => {
         if (src[k] === undefined || src[k] === null || src[k] === '') {
-      if (k === 'createdByName' || k === 'description' || k === 'partyName' || k === 'reversalReason' || k === 'subcontractId' || k === 'foremanId') delete next[k];
+      if (k === 'createdByName' || k === 'description' || k === 'partyName' || k === 'reversalReason' || k === 'subcontractId' || k === 'foremanId' || k === 'qty' || k === 'unit') delete next[k];
       return;
     }
     next[k] = src[k];
