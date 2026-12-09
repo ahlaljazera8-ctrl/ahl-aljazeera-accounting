@@ -32,7 +32,7 @@ const Ledger = require('../../public/ledger.js');
 const Sync = require('../../public/sync.js');
 
 const SOURCE_ID = 'ahl-aljazeera-accounting';
-const CODE_SHA = '8a4b26498b8c7bec5a6e943d6925154257340b5d770cae6a703aa0eb7fc5ed01';
+const CODE_SHA = '9c942faaf226ba011e7ccf650bdc6e6787d7bb149ba1e42aca291a2343554c73';
 const OWNER_A = 'owner-a';
 const OWNER_B = 'owner-b';
 const SITE = 'site-1';
@@ -41,7 +41,7 @@ const EMAIL_B = 'owner-b@example.invalid';
 const EMAIL_SITE = 'site-1@example.invalid';
 const FIXTURE_PASSWORD = 'emulator-only-pass';
 const SHA = 'ab'.repeat(32);
-const EMPTY_COUNTS = ['subcontracts', 'parties', 'agreements', 'accountTxns', 'statementApprovals', 'materialMoves'];
+const EMPTY_COUNTS = ['subcontracts', 'parties', 'agreements', 'accountTxns', 'statementApprovals', 'materialMoves', 'purchaseCaps'];
 
 function localHost(name) {
   const raw = process.env[name];

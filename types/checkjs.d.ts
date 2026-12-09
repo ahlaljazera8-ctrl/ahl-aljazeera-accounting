@@ -1165,6 +1165,37 @@ interface SyncApi {
     projectId: string,
     opts: { dropPending?: boolean } | null | undefined,
   ): DroppedProject;
+  MOVE_CAP_COLLECTION: string;
+  moveCapOpOf(doc: SyncDoc | null | undefined): MoveCapOp | null;
+  moveCapStep(input: {
+    op: MoveCapOp;
+    prev: MoveCapState | null;
+    purchase: SyncDoc | null;
+    purchaseLive: boolean;
+    original: SyncDoc | null;
+  }): { ok: true; value: number; cap: MoveCapState } | { ok: false; reason: MoveCapReason };
+}
+
+type MoveCapKind = 'supply' | 'return' | 'supplyRev' | 'returnRev';
+type MoveCapReason = 'noqty' | 'purchase' | 'dead' | 'over' | 'out' | 'original' | 'bad';
+
+interface MoveCapOp {
+  opId: string;
+  purchaseId: string;
+  kind: MoveCapKind;
+  qty: number;
+}
+
+interface MoveCapState {
+  purchaseId: string;
+  projectId: string;
+  currency: string;
+  A0: number;
+  N0: number;
+  returnedTotal: number;
+  returnedQty: number;
+  outQty: number;
+  lastOpId: string;
 }
 
 interface RenderApi {

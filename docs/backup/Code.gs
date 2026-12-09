@@ -27,6 +27,7 @@ var CONFIG = {
     'agreements',
     'accountTxns',
     'advanceCaps',
+    'purchaseCaps',
     'statementApprovals',
     'laborReviews',
     'materialMoves',

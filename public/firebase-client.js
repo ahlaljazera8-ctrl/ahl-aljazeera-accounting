@@ -174,6 +174,28 @@ async function createFirebaseClient(mods, generation) {
     return /** @type {CapSync} */ (/** @type {unknown} */ (S));
   }
   /**
+   * @typedef {'supply' | 'return' | 'supplyRev' | 'returnRev'} MoveCapKind
+   * @typedef {{ opId: string, purchaseId: string, kind: MoveCapKind, qty: number }} MoveCapOp
+   * @typedef {{ purchaseId: string, projectId: string, currency: string, A0: number, N0: number, returnedTotal: number, returnedQty: number, outQty: number, lastOpId: string }} MoveCapState
+   * @typedef {SyncApi & {
+   *   MOVE_CAP_COLLECTION: string,
+   *   CAP_TRIES: number,
+   *   moveCapOpOf(doc: SyncDoc | null | undefined): MoveCapOp | null,
+   *   moveCapStep(input: {
+   *     op: MoveCapOp,
+   *     prev: MoveCapState | null,
+   *     purchase: SyncDoc | null,
+   *     purchaseLive: boolean,
+   *     original: SyncDoc | null,
+   *   }): { ok: true, value: number, cap: MoveCapState } | { ok: false, reason: 'noqty' | 'purchase' | 'dead' | 'over' | 'out' | 'original' | 'bad' },
+   *   capChanged(read: { exists: boolean, lastOpId: string | null }, now: { exists: boolean, lastOpId: string | null }): boolean,
+   *   withServerTime(doc: SyncDoc, sentinel: unknown): SyncDoc,
+   * }} MoveCapSync
+   */
+  function moveCapSync() {
+    return /** @type {MoveCapSync} */ (/** @type {unknown} */ (S));
+  }
+  /**
    * @param {{ exists(): boolean, data(): any }} snap
    * @returns {{ exists: boolean, lastOpId: string | null, data: any }}
    */
@@ -271,6 +293,76 @@ async function createFirebaseClient(mods, generation) {
           if (failure.capRefused === 'over') throw { client: true, capOver: true };
           throw { client: true };
         }
+        throw err;
+      }
+    }
+  }
+  /**
+   * One CAP_TRIES loop pass is one runTransaction call. The row value is the step's value.
+   * A refusal is moveRefused, never capOver.
+   * @param {SyncDoc} clean
+   * @param {MoveCapOp} op
+   * @returns {Promise<void>}
+   */
+  async function writeMoveCapped(clean, op) {
+    const caps = moveCapSync();
+    const uid = auth.currentUser && auth.currentUser.uid ? auth.currentUser.uid : '';
+    const capRef = fsMod.doc(fdb, caps.MOVE_CAP_COLLECTION, op.purchaseId);
+    const opRef = fsMod.doc(fdb, 'materialMoves', String(clean.id));
+    const purchaseRef = fsMod.doc(fdb, 'ledgerEntries', op.purchaseId);
+    const purchaseRevRef = fsMod.doc(fdb, 'ledgerEntries', 'rev_' + op.purchaseId);
+    const reversal = op.kind === 'supplyRev' || op.kind === 'returnRev';
+    const originalRef = reversal && typeof clean.reversesId === 'string' && clean.reversesId
+      ? fsMod.doc(fdb, 'materialMoves', clean.reversesId)
+      : null;
+    const tries = caps.CAP_TRIES;
+    for (let attempt = 1; attempt <= tries; attempt++) {
+      /** @type {{ exists: boolean, lastOpId: string | null }} */
+      let attemptRead = { exists: false, lastOpId: null };
+      try {
+        await fsMod.runTransaction(fdb, async (/** @type {{ get(ref: unknown): Promise<any>, set(ref: unknown, data: unknown): unknown }} */ tx) => {
+          const opSnap = await tx.get(opRef);
+          if (opSnap.exists()) throw { code: 'already-exists' };
+          const capSnap = capView(await tx.get(capRef));
+          const purchaseSnap = await tx.get(purchaseRef);
+          const purchaseRevSnap = await tx.get(purchaseRevRef);
+          /** @type {SyncDoc | null} */
+          let original = null;
+          if (originalRef) {
+            const originalSnap = await tx.get(originalRef);
+            original = originalSnap.exists() ? originalSnap.data() : null;
+          }
+          attemptRead = { exists: capSnap.exists, lastOpId: capSnap.lastOpId };
+          const step = caps.moveCapStep({
+            op,
+            prev: capSnap.exists ? capSnap.data : null,
+            purchase: purchaseSnap.exists() ? purchaseSnap.data() : null,
+            purchaseLive: !purchaseRevSnap.exists(),
+            original,
+          });
+          if (!step.ok) throw { moveRefused: /** @type {{ reason: string }} */ (step).reason };
+          const row = caps.withServerTime(clean, fsMod.serverTimestamp());
+          row.value = step.value;
+          tx.set(opRef, row);
+          tx.set(capRef, Object.assign({}, step.cap, {
+            updatedBy: uid,
+            updatedAtServer: fsMod.serverTimestamp(),
+          }));
+        });
+        return;
+      } catch (err) {
+        const failure = /** @type {{ code?: string, moveRefused?: string, timeout?: boolean }} */ (err);
+        if (failure && failure.code === 'already-exists') throw { code: 'already-exists' };
+        const code = failure && failure.code ? String(failure.code) : '';
+        if (failure && (failure.timeout || code === 'unavailable' || code === 'deadline-exceeded' || code === 'aborted')) throw err;
+        const denied = code === 'permission-denied' || !!(failure && failure.moveRefused);
+        if (!denied) throw err;
+        const now = capView(await fsMod.getDocFromServer(capRef));
+        if (caps.capChanged(attemptRead, now)) {
+          if (attempt === tries) throw { code: 'aborted' };
+          continue;
+        }
+        if (failure && failure.moveRefused) throw { client: true, moveRefused: failure.moveRefused };
         throw err;
       }
     }
@@ -386,6 +478,13 @@ async function createFirebaseClient(mods, generation) {
           set(K.terms, terms);
         }
         return payload.originalAmount;
+      }
+      if (col === 'materialMoves') {
+        const op = moveCapSync().moveCapOpOf(clean);
+        if (op) {
+          await writeMoveCapped(clean, op);
+          return;
+        }
       }
       if (S.usesPutIfMissing(col)) {
         await this.putIfMissing(col, clean.id, S.withServerTime(clean, fsMod.serverTimestamp()));

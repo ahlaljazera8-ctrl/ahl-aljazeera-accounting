@@ -1956,23 +1956,25 @@ testSeq('source: firestore.rules contains no hashing.sha256, no lockId, and no i
   }
 });
 
-testSeq('source: exactly seven existsAfter calls, on approveLabor rej_ and sup_, approveDeduct rej_ and sup_, rejCreate appr_, supCreate appr_, reviewCreate rev_, and reversalOk laborReview, and twelve getAfter calls: four on advanceCaps and capWrite, plus eight in the receipt rules', () => {
+testSeq('source: existsAfter calls stay on approveLabor rej_ and sup_, approveDeduct rej_ and sup_, rejCreate appr_, supCreate appr_, reviewCreate rev_, and reversalOk laborReview, plus the S3b counter guards, and getAfter calls stay four on advanceCaps and capWrite, plus eight in the receipt rules, plus the S3b counter reads', () => {
   const added = RULES.slice(RULES.indexOf('function ownerOk'));
-  assert.equal((added.match(/existsAfter\(/g) || []).length, 7);
+  // Seven account existsAfter, plus four S3b calls after ownerOk: sibOk, the supply leaf, and two on purchaseCapWrite.
+  assert.equal((added.match(/existsAfter\(/g) || []).length, 11);
   // The original four stay on the account leaves. Receipt rules add eight:
-  // meta 2, photo 5, usage 1.
-  assert.equal((added.match(/getAfter\(/g) || []).length, 12);
+  // meta 2, photo 5, usage 1. S3b adds four before metaPath.
+  assert.equal((added.match(/getAfter\(/g) || []).length, 16);
   assert.equal((RULES.slice(RULES.indexOf('function metaPath')).match(/getAfter\(/g) || []).length, 8);
   assert.match(fnBody(RULES, 'laborStlCreate'), /getAfter\(\/databases\/\$\(database\)\/documents\/advanceCaps\//);
   assert.match(fnBody(RULES, 'returnAdvanceCreate'), /getAfter\(\/databases\/\$\(database\)\/documents\/advanceCaps\//);
   assert.match(fnBody(RULES, 'revCreate'), /getAfter\(\/databases\/\$\(database\)\/documents\/advanceCaps\//);
   assert.match(fnBody(RULES, 'capWrite'), /getAfter\(txnPath\(d\(\)\.lastOpId\)\)/);
-  assert.equal((RULES.match(/existsAfter\(/g) || []).length, 9);
+  assert.equal((RULES.match(/existsAfter\(/g) || []).length, 14);
   assert.equal((fnBody(RULES, 'projectGone').match(/existsAfter\(/g) || []).length, 1);
   assert.equal((fnBody(RULES, 'reviewCreate').match(/existsAfter\(/g) || []).length, 1);
   assert.match(fnBody(RULES, 'reviewCreate'), /existsAfter\(entryPath\('rev_'/);
-  assert.equal((fnBody(RULES, 'reversalOk').match(/existsAfter\(/g) || []).length, 1);
+  assert.equal((fnBody(RULES, 'reversalOk').match(/existsAfter\(/g) || []).length, 2);
   assert.match(fnBody(RULES, 'reversalOk'), /existsAfter\(laborReviewPath\(/);
+  assert.match(fnBody(RULES, 'reversalOk'), /existsAfter\(capPath\(/);
   const counts = {
     approveLaborCreate: 2,
     approveDeductCreate: 2,
