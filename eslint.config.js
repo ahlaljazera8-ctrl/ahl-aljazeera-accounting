@@ -234,6 +234,7 @@ module.exports = [
       'public/receipt-photo.js',
       'public/receipt-store.js',
       'public/project-export.js',
+      'public/material-supply.js',
     ],
     languageOptions: {
       ecmaVersion: 2022,

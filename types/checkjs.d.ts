@@ -1752,6 +1752,148 @@ interface StatementFilter extends BalanceFilter {
   periodStart?: string;
 }
 
+interface MaterialMove {
+  id: string;
+  move: string;
+  agreementId: string;
+  partyId?: string;
+  projectId?: string;
+  purchaseId: string;
+  qty: number;
+  unit: string;
+  value: number;
+  txnDate: string;
+  createdAtServer?: number | null;
+  createdAtDevice?: number;
+  reversesId?: string;
+}
+
+interface SupplyLot {
+  id: string;
+  purchaseId: string;
+  txnDate: string;
+  qty: number;
+  value: number;
+}
+
+interface PurchaseBasis {
+  A0: number;
+  N0: number;
+  errors: string[];
+}
+
+interface SupplyConsumption {
+  C: number;
+  Qnet: number;
+  consumedByPurchase: Readonly<Record<string, number>>;
+  D: number;
+  F: number | null;
+  d: number | null;
+  roundLineExceeded: boolean | null;
+  Vnet: number;
+  atContractorValue: number;
+  atContractorQty: number;
+  excessQty: number;
+  errors: readonly string[];
+}
+
+interface SupplyPosition {
+  supplied: number;
+  returned: number;
+  executed: number;
+  atContractor: number | null;
+  atContractorValue: number;
+  consumedValue: number;
+  referenceF: number | null;
+  roundingDiff: number | null;
+  roundLineExceeded: boolean | null;
+  excessQty: number;
+  unplaced: readonly string[];
+  unitMatches: boolean;
+  hasPending: boolean;
+  errors: readonly string[];
+}
+
+interface ReturnChild {
+  purchaseId: string;
+  qty: number;
+  value: number;
+  fromSupplyId: string;
+  fromSupplyDate: string;
+}
+
+interface ReturnPlacement {
+  ok: boolean;
+  errors: readonly string[];
+  children: readonly ReturnChild[];
+  placedElsewhere: boolean;
+  totalQty: number | null;
+  totalValue: number | null;
+}
+
+interface SupplyPositionInput {
+  moves?: readonly MaterialMove[] | null;
+  agreement?: { id?: string; method?: string; unitName?: string; partyId?: string; projectId?: string } | null;
+  unit?: string;
+  executed?: number;
+  basisOf?: Readonly<Record<string, { A0: number; N0: number }>> | null;
+  asOf?: string;
+  syncErrors?: Readonly<Record<string, unknown>> | null;
+}
+
+interface ReturnInput {
+  moves?: readonly MaterialMove[] | null;
+  agreementId?: string;
+  unit?: string;
+  E?: number;
+  q?: number;
+  asOf?: string;
+  enteredPurchaseId?: string;
+  basisOf?: Readonly<Record<string, { A0: number; N0: number }>> | null;
+  syncErrors?: Readonly<Record<string, unknown>> | null;
+}
+
+interface MaterialSupplyApi {
+  ROUND_LINE: number;
+  MAX_AMOUNT: number;
+  MAX_QTY: number;
+  purchaseBasis(purchase: object | null | undefined): PurchaseBasis;
+  H0(x: number, A0: number, N0: number): { value: number; errors: string[] };
+  previewValue(out: number, q: number, A0: number, N0: number): { value: number; errors: string[] };
+  returnValue(out: number, q: number, A0: number, N0: number): { value: number; errors: string[] };
+  liveMoves(
+    rows: readonly MaterialMove[] | null | undefined,
+    opts?: {
+      agreementId?: string;
+      unit?: string;
+      asOf?: string;
+      syncErrors?: Readonly<Record<string, unknown>> | null;
+    },
+  ): MaterialMove[];
+  compareMoves(a: MaterialMove, b: MaterialMove): number;
+  replayQueue(moves: readonly MaterialMove[] | null | undefined): {
+    lots: SupplyLot[];
+    unplaced: string[];
+    invalid: string[];
+    outByPurchase: Record<string, number>;
+    negativeValueLots: number;
+  };
+  executedQty(
+    txns: readonly FoldDoc[] | null | undefined,
+    index: RowIndex | null | undefined,
+    agreement:
+      { id?: string; method?: string; unitName?: string; partyId?: string; projectId?: string } | null | undefined,
+    asOf?: string,
+  ): number;
+  consumption(
+    lots: readonly SupplyLot[] | null | undefined,
+    E: number,
+    basisOf: Readonly<Record<string, { A0: number; N0: number }>> | null | undefined,
+  ): SupplyConsumption;
+  supplyPosition(input: SupplyPositionInput | null | undefined): SupplyPosition;
+  attributeReturn(input: ReturnInput | null | undefined): ReturnPlacement;
+}
+
 interface AccountsApi {
   CONTRACTOR_COST_START: string | null;
   PURPOSES: Readonly<
@@ -2003,6 +2145,7 @@ interface Window {
   Ledger: LedgerApi;
   ProjectExport?: ProjectExportApi;
   Accounts: AccountsApi;
+  MaterialSupply: MaterialSupplyApi;
   AJ: any;
   FIREBASE_CONFIG: any;
   Sync: SyncApi;
