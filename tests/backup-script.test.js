@@ -10,7 +10,7 @@ const SEED = [
   'ledgerEntries', 'projects', 'users', 'projectFinance', 'subcontracts',
   'subcontractTerms', 'subcontractAmendments', 'foremen', 'foremanMoves',
   'parties', 'agreements', 'accountTxns', 'advanceCaps', 'statementApprovals',
-  'laborReviews', 'receiptMeta', 'receiptUsage',
+  'laborReviews', 'materialMoves', 'receiptMeta', 'receiptUsage',
 ];
 const MARKER = 'bg-r1+receipts-1';
 
@@ -557,7 +557,7 @@ test('T-R11 receiptPhotos is excluded from backup, incr, diff, and restore', () 
   assert.equal(diffHost.fetches.some(item => item.url.indexOf('receiptPhotos') >= 0), false);
 });
 
-test('T-R12 the daily file counts the 17 collections and receiptMeta is incremental', () => {
+test('T-R12 the daily file counts the 18 collections and receiptMeta is incremental', () => {
   const h = createHarness();
   h.put(LIVE, 'projects', 'p1', { name: str('P') });
   h.put(LIVE, 'advanceCaps', 'c1', { cap: num(1) });
@@ -589,6 +589,24 @@ test('T-R12 the daily file counts the 17 collections and receiptMeta is incremen
   assert.equal(Object.prototype.hasOwnProperty.call(body.counts, 'receiptUsage'), false);
   assert.equal(body.counts.laborReviews, 1);
   assert.equal(body.counts.receiptMeta, 1);
+});
+
+test('S3-T11 materialMoves is in both backup lists once and a daily file counts one row', () => {
+  const h = createHarness();
+  const collections = Array.from(h.ctx.CONFIG.collections);
+  const incr = Array.from(h.ctx.CONFIG.incrCollections);
+  assert.equal(collections.filter(name => name === 'materialMoves').length, 1);
+  assert.equal(incr.filter(name => name === 'materialMoves').length, 1);
+  assert.equal(h.ctx.CONFIG.scriptVersion, MARKER);
+  h.put(LIVE, 'materialMoves', 'mm1', { createdAtServer: ts('2026-11-08T00:00:00.000Z') });
+  h.ctx.dailyBackup();
+  const counts = readFile(h, filesNamed(h, 'backup-2026-11-16.json.gz')[0]).counts;
+  assert.equal(counts.materialMoves, 1);
+  h.clock.ms += 1000;
+  h.ctx.incrementalBackup();
+  const body = incrBodies(h)[0];
+  assert.equal(body.counts.materialMoves, 1);
+  assert.ok(idsIn([body]).indexOf('mm1') >= 0);
 });
 
 test('T-R13 restore state stays under 8000 bytes and an oversize state is refused', () => {
@@ -1014,7 +1032,7 @@ test('T-P4 restorePhotos refuses the live id and writes only a matching JPEG', (
   assert.equal(scoped.writeLog.some(item => item.name.indexOf('receiptPhotos') >= 0), false);
 });
 
-test('T-R19 the seed is the 17 names when discovery returns nothing', () => {
+test('T-R19 the seed is the 18 names when discovery returns nothing', () => {
   const h = createHarness();
   h.ctx.CONFIG.discoverCollections = false;
   h.put(LIVE, 'notes', 'n1', { name: str('N') });

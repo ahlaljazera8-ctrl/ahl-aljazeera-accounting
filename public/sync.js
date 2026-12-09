@@ -16,7 +16,7 @@
 
   /** @param {string | null | undefined} col */
   function usesPutIfMissing(col) {
-    return col === 'subcontracts' || col === 'subcontractAmendments' || col === FOREMEN || col === FOREMAN_MOVES || col === 'laborReviews';
+    return col === 'subcontracts' || col === 'subcontractAmendments' || col === FOREMEN || col === FOREMAN_MOVES || col === 'laborReviews' || col === 'materialMoves';
   }
 
   /** @param {SyncDoc | null | undefined} doc @returns {string | null} */
@@ -29,6 +29,7 @@
     if (doc.docType === 'accountTxn') return 'accountTxns';
     if (doc.docType === 'statementApproval') return 'statementApprovals';
     if (doc.docType === 'laborReview') return 'laborReviews';
+    if (doc.docType === 'materialMove') return 'materialMoves';
     if (typeof doc.docType === 'string' && doc.docType) return null;
     if (doc.entryType) return 'ledgerEntries';
     if (typeof doc.name === 'string' && doc.currency) return 'projects';
@@ -60,6 +61,7 @@
   const PARTY_REMOTE = ['id', 'name', 'note', 'createdBy', 'createdAtServer', 'deviceId'];
   const STATEMENT_REMOTE = ['id', 'partyId', 'projectId', 'periodKind', 'periodStart', 'periodEnd', 'createdBy', 'createdAtServer'];
   const LABOR_REVIEW_REMOTE = ['id', 'entryId', 'projectId', 'decision', 'reviewedOn', 'createdBy', 'createdByName', 'createdAtServer', 'deviceId'];
+  const MATERIAL_MOVE_REMOTE = ['id', 'move', 'agreementId', 'partyId', 'projectId', 'purchaseId', 'enteredPurchaseId', 'groupId', 'groupSize', 'groupQty', 'qty', 'unit', 'value', 'deduct', 'txnDate', 'note', 'createdAtDevice', 'createdBy', 'createdByName', 'createdAtServer', 'deviceId', 'reversesId', 'reversalReason'];
   const AGREEMENT_REMOTE = {
     lump: ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'lumpAmount'],
     unit: ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'unitRate', 'unitQty', 'unitName'],
@@ -124,6 +126,7 @@
     if (doc.docType === 'accountTxn') return copyFields(doc, txnRemoteKeys(doc));
     if (doc.docType === 'statementApproval') return copyFields(doc, STATEMENT_REMOTE);
     if (doc.docType === 'laborReview') return copyFields(doc, LABOR_REVIEW_REMOTE);
+    if (doc.docType === 'materialMove') return copyFields(doc, MATERIAL_MOVE_REMOTE);
     if (doc.docType === 'foreman') return blankNote(copyFields(doc, ['id', 'name', 'note', 'projectId', 'createdBy']));
     if (doc.docType === 'foremanMove') return blankNote(copyFields(doc, ['id', 'foremanId', 'kind', 'amount', 'date', 'note', 'isReversal', 'reversesMoveId', 'reversalReason', 'createdAtDevice', 'createdBy', 'deviceId']));
     if (doc.entryType) {
@@ -720,6 +723,7 @@
     const accountTxns = rowsForProject(src.accountTxns);
     const statementApprovals = rowsForProject(src.statementApprovals);
     const laborReviews = rowsForProject(src.laborReviews);
+    const materialMoves = rowsForProject(src.materialMoves);
     /** @type {Record<string, unknown>} */
     const syncErrors = Object.assign({}, src.syncErrors || {});
     removed.forEach(id => { delete syncErrors[id]; });
@@ -748,7 +752,7 @@
     const linkRefusals = filterMap(src.linkRefusals);
     return {
       entries, projects, subcontracts, amendments, finance, terms, outbox, syncErrors, statusPending, foremen, foremanMoves, goneProjectNames,
-      parties, agreements, accountTxns, statementApprovals, laborReviews, slotLosers, linkRefusals,
+      parties, agreements, accountTxns, statementApprovals, laborReviews, materialMoves, slotLosers, linkRefusals,
       removed: { projectIds: removedProjectIds, entryIds: removedEntryIds },
     };
   }
@@ -756,7 +760,7 @@
   const ACCOUNTS_MARK = 'accounts';
   const SLOT_ID = /^000[0-9a-f]{32}[1-9]$/;
   /** @type {Record<string, 1>} */
-  const ACCOUNT_TYPES = { foreman: 1, foremanMove: 1, party: 1, agreement: 1, accountTxn: 1, statementApproval: 1, laborReview: 1 };
+  const ACCOUNT_TYPES = { foreman: 1, foremanMove: 1, party: 1, agreement: 1, accountTxn: 1, statementApproval: 1, laborReview: 1, materialMove: 1 };
 
   /**
    * @param {SyncDoc | null | undefined} doc
@@ -764,6 +768,7 @@
    */
   function queueRefusal(doc) {
     if (!doc || typeof doc.docType !== 'string' || !doc.docType) return null;
+    if (doc.docType === 'materialMove' && !supplyOn()) return 'docType';
     if (!ACCOUNT_TYPES[doc.docType]) return 'docType';
     if (doc.docType === 'accountTxn' && doc.kind === 'inv') return 'kind';
     return null;
@@ -776,7 +781,7 @@
    */
   function localDoc(id, stores) {
     if (!id || !stores) return null;
-    const names = ['entries', 'projects', 'subcontracts', 'amendments', 'foremen', 'foremanMoves', 'parties', 'agreements', 'accountTxns', 'statementApprovals', 'laborReviews'];
+    const names = ['entries', 'projects', 'subcontracts', 'amendments', 'foremen', 'foremanMoves', 'parties', 'agreements', 'accountTxns', 'statementApprovals', 'laborReviews', 'materialMoves'];
     for (let i = 0; i < names.length; i++) {
       const rows = stores[names[i]];
       if (!rows) continue;
@@ -838,6 +843,38 @@
     };
   }
 
+  const MATERIAL_MARK = 'materialMoves';
+
+  /**
+   * @param {SyncUser | null | undefined} user
+   * @param {unknown} since
+   * @returns {readonly ReadSpec[]}
+   */
+  function materialMoveReads(user, since) {
+    if (!supplyOn() || !user || user.role !== 'owner' || user.active !== true) return [];
+    return sinceClause([{ collection: 'materialMoves', where: [] }], since);
+  }
+
+  /**
+   * @param {SubPull} opts
+   * @returns {Promise<{ materialMoves: SyncDoc[], watermark: number | null } | null>}
+   */
+  async function pullMaterialMoves(opts) {
+    const specs = materialMoveReads(opts.user, opts.since);
+    if (!specs.length) return null;
+    const spec = specs[0];
+    const rows = await readSpecs([spec], opts.read);
+    /** @type {SyncDoc[]} */
+    const materialMoves = [];
+    rows.forEach(row => {
+      if (!row) return;
+      const tagged = Object.assign({}, row);
+      tagged.docType = 'materialMove';
+      materialMoves.push(tagged);
+    });
+    return { materialMoves, watermark: nextWatermark(opts.since, materialMoves) };
+  }
+
   /** @param {string} id @returns {string} */
   function slotLoserKey(id) { return 'slotLoser:' + id; }
 
@@ -861,7 +898,7 @@
 
   /** @param {SyncDoc | null | undefined} doc */
   function isAccountDoc(doc) {
-    return !!(doc && (doc.docType === 'party' || doc.docType === 'agreement' || doc.docType === 'accountTxn' || doc.docType === 'statementApproval' || doc.docType === 'laborReview'));
+    return !!(doc && (doc.docType === 'party' || doc.docType === 'agreement' || doc.docType === 'accountTxn' || doc.docType === 'statementApproval' || doc.docType === 'laborReview' || doc.docType === 'materialMove'));
   }
 
   /** @param {SyncDoc | null | undefined} doc */
@@ -1168,7 +1205,7 @@
      */
     function adoptFound(local, remote) {
       if (Status && Status.sameContent(local, remote)) {
-        if (local.docType === 'laborReview') adoptServer(local, remote);
+        if (local.docType === 'laborReview' || local.docType === 'materialMove') adoptServer(local, remote);
         else syncId(/** @type {string} */ (local.id));
         return 'adopted';
       }
@@ -1282,7 +1319,7 @@
             const outcome = adoptFound(local, found.doc || {});
             if (outcome === 'queued') { keepId(id); continue; }
             if (outcome === 'refused') {
-              if (local.docType === 'statementApproval' || local.docType === 'laborReview') {
+              if (local.docType === 'statementApproval' || local.docType === 'laborReview' || local.docType === 'materialMove') {
                 failId(/** @type {string} */ (local.id), Status.failureMessage(failure, local, found.doc, false));
                 continue;
               }
@@ -1354,7 +1391,7 @@
     contractAmountOf, withoutContractAmount, splitProjectSave, projectsForClient, financeReads, personInput,
     readSetKey, readSetChanged, stripMoney, termsPayload, subcontractReads, pullSubcontracts,
     exactProjectName, projectDeleteDocs, projectDeleteBatches, missingRequestedIds, dropProjectLocal,
-    queueRefusal, localDoc, accountReads, pullAccounts, ACCOUNTS_MARK, slotLoserKey, slotLoserViews, linkRefusalViews,
+    queueRefusal, localDoc, accountReads, pullAccounts, ACCOUNTS_MARK, MATERIAL_MARK, materialMoveReads, pullMaterialMoves, slotLoserKey, slotLoserViews, linkRefusalViews,
   };
   return Object.assign(api, {
     capOpOf, capSeed, capStep, capChanged, CAP_COLLECTION, CAP_TRIES, CAP_OVER,

@@ -1047,6 +1047,26 @@ test('E3 a return stored above the remaining lot value leaves one negative lot',
   assert.equal(figures.D + figures.atContractorValue, figures.Vnet);
 });
 
+test('S3-T12 E3b consumption of that negative lot at E 5 is zero at the contractor', () => {
+  const rows = [
+    move({ id: 's10', purchaseId: 'p', qty: 10, value: 100, txnDate: '2026-04-01', createdAtServer: 1, createdAtDevice: 1 }),
+    move({ id: 'r5', move: 'return', purchaseId: 'p', qty: 5, value: 120, txnDate: '2026-04-02', createdAtServer: 2, createdAtDevice: 2 }),
+  ];
+  const replay = MS.replayQueue(rows);
+  assert.deepEqual(
+    replay.lots.map(lot => [lot.qty, lot.value]),
+    [[5, -20]],
+  );
+  assert.equal(replay.negativeValueLots, 1);
+  const figures = MS.consumption(replay.lots, 5, { p: { A0: 100, N0: 10 } });
+  assert.equal(figures.C, 5);
+  assert.equal(figures.D, -20);
+  assert.equal(figures.atContractorValue, 0);
+  assert.equal(figures.atContractorQty, 0);
+  assert.equal(figures.Vnet, -20);
+  assert.equal(figures.D + figures.atContractorValue, figures.Vnet);
+});
+
 test('U1d U20 cumulative F never falls with attributeReturn and does fall when the named purchase is popped blindly', { timeout: 300000 }, () => {
   function history(seed, blind) {
     const rng = mulberry32(seed);

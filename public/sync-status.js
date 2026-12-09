@@ -62,7 +62,10 @@
   const ACCOUNT_HEADER = ['id', 'kind', 'projectId', 'partyId', 'createdBy', 'createdByName'];
   const BODY_KEYS = ['ledger', 'purpose', 'agreementId', 'qty', 'amount', 'currency', 'fxRate', 'txnDate', 'description'];
   /** @type {Record<string, 1>} */
-  const NUMBER_KEYS = { qty: 1, amount: 1, fxRate: 1, lumpAmount: 1, unitRate: 1, unitQty: 1, dayRate: 1, milestoneAmount: 1 };
+  const NUMBER_KEYS = { qty: 1, amount: 1, fxRate: 1, lumpAmount: 1, unitRate: 1, unitQty: 1, dayRate: 1, milestoneAmount: 1, groupSize: 1, groupQty: 1, value: 1, suppliedQty: 1, returnedQty: 1, executedQty: 1, wasteQty: 1, wastePct: 1, allowedQty: 1, overQty: 1, chargeValue: 1 };
+  const MOVE_KEYS = ['id', 'move', 'agreementId', 'partyId', 'projectId', 'purchaseId', 'enteredPurchaseId', 'groupId', 'groupSize', 'groupQty', 'qty', 'unit', 'deduct', 'txnDate', 'note', 'createdBy', 'createdByName', 'reversesId', 'reversalReason'];
+  const CLOSEOUT_KEYS = ['move', 'id', 'agreementId', 'partyId', 'projectId', 'unit', 'suppliedQty', 'returnedQty', 'executedQty', 'wasteQty', 'wastePct', 'allowedQty', 'overQty', 'charge', 'chargeValue', 'decidedBy', 'reason', 'txnDate', 'deduct', 'createdBy', 'createdByName', 'reversesId', 'reversalReason'];
+  const ROUND_KEYS = ['move', 'id', 'agreementId', 'partyId', 'projectId', 'unit', 'closeOutId', 'value', 'deduct', 'txnDate', 'createdBy', 'createdByName', 'reversesId', 'reversalReason'];
 
   /**
    * The only compared key list for that account kind.
@@ -87,7 +90,7 @@
    * @param {unknown} right
    */
   function sameAccountValue(key, left, right) {
-    if (NUMBER_KEYS[key]) return left === right;
+    if (NUMBER_KEYS[key] || key === 'deduct') return left === right;
     return norm(left) === norm(right);
   }
 
@@ -105,6 +108,23 @@
   }
 
   /**
+   * Supply and return ignore server-owned value. closeOut and roundSettle compare it.
+   * Any other move fails, including a missing move.
+   * @param {SyncRow} local
+   * @param {SyncRow} remote
+   */
+  function materialMoveSame(local, remote) {
+    const move = local.move;
+    /** @type {readonly string[] | null} */
+    let keys = null;
+    if (move === 'supply' || move === 'return') keys = MOVE_KEYS;
+    else if (move === 'closeOut') keys = CLOSEOUT_KEYS;
+    else if (move === 'roundSettle') keys = ROUND_KEYS;
+    if (!keys) return false;
+    return keysEqual(keys, local, remote);
+  }
+
+  /**
    * @param {SyncRow} local
    * @param {SyncRow | null | undefined} remote
    */
@@ -118,6 +138,7 @@
       return keysEqual(['id', 'partyId', 'projectId', 'periodKind', 'periodStart', 'periodEnd', 'createdBy'], local, remote);
     }
     if (local.docType === 'laborReview') return keysEqual(['id', 'entryId', 'projectId', 'decision'], local, remote);
+    if (local.docType === 'materialMove') return materialMoveSame(local, remote);
     if (local.docType !== 'accountTxn') return false;
     const keys = accountKeys(typeof local.kind === 'string' ? local.kind : '');
     if (!keys) return false;
@@ -131,7 +152,7 @@
    */
   function sameContent(local, remote) {
     if (!local || !remote) return false;
-    if (local.docType === 'party' || local.docType === 'agreement' || local.docType === 'accountTxn' || local.docType === 'statementApproval' || local.docType === 'laborReview') {
+    if (local.docType === 'party' || local.docType === 'agreement' || local.docType === 'accountTxn' || local.docType === 'statementApproval' || local.docType === 'laborReview' || local.docType === 'materialMove') {
       return accountSame(local, remote);
     }
     if (local.docType === 'foreman') {

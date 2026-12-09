@@ -53,12 +53,30 @@ interface SyncRow {
   createdByName?: unknown;
   subcontractId?: unknown;
   reversesEntryId?: unknown;
-  docType?: 'foreman' | 'foremanMove' | 'party' | 'agreement' | 'accountTxn' | 'statementApproval' | 'laborReview';
+  docType?:
+    | 'foreman'
+    | 'foremanMove'
+    | 'party'
+    | 'agreement'
+    | 'accountTxn'
+    | 'statementApproval'
+    | 'laborReview'
+    | 'materialMove';
   foremanId?: string;
   kind?: string;
   reversesMoveId?: string;
   date?: string;
   note?: string;
+  move?: string;
+  purchaseId?: string;
+  enteredPurchaseId?: string;
+  groupId?: string;
+  groupSize?: number;
+  groupQty?: number;
+  unit?: string;
+  value?: number;
+  previewValue?: number;
+  deduct?: boolean;
   partyId?: string;
   agreementId?: string;
   targetId?: string;
@@ -856,11 +874,31 @@ interface SyncDoc {
   createdBy?: string;
   amount?: number;
   note?: string;
-  docType?: 'foreman' | 'foremanMove' | 'party' | 'agreement' | 'accountTxn' | 'statementApproval' | 'laborReview';
+  docType?:
+    | 'foreman'
+    | 'foremanMove'
+    | 'party'
+    | 'agreement'
+    | 'accountTxn'
+    | 'statementApproval'
+    | 'laborReview'
+    | 'materialMove';
   foremanId?: string;
   kind?: string;
   reversesMoveId?: string;
   partyId?: string;
+  move?: string;
+  purchaseId?: string;
+  enteredPurchaseId?: string;
+  groupId?: string;
+  groupSize?: number;
+  groupQty?: number;
+  qty?: number;
+  unit?: string;
+  value?: number;
+  previewValue?: number;
+  deduct?: boolean;
+  txnDate?: string;
   agreementId?: string;
   targetId?: string;
   settlesId?: string;
@@ -924,6 +962,7 @@ interface LocalStore {
   accountTxns?: readonly SyncDoc[] | null;
   statementApprovals?: readonly SyncDoc[] | null;
   laborReviews?: readonly SyncDoc[] | null;
+  materialMoves?: readonly SyncDoc[] | null;
   slotLosers?: Readonly<Record<string, SyncDoc>> | null;
   linkRefusals?: Readonly<Record<string, SyncDoc>> | null;
   goneProjectNames?: GoneProjectNames | null;
@@ -943,6 +982,7 @@ interface QueueStores {
   accountTxns?: readonly SyncDoc[] | null;
   statementApprovals?: readonly SyncDoc[] | null;
   laborReviews?: readonly SyncDoc[] | null;
+  materialMoves?: readonly SyncDoc[] | null;
   [key: string]: readonly SyncDoc[] | null | undefined;
 }
 
@@ -1017,6 +1057,7 @@ interface DroppedProject {
   accountTxns: SyncDoc[];
   statementApprovals: SyncDoc[];
   laborReviews: SyncDoc[];
+  materialMoves: SyncDoc[];
   slotLosers: Record<string, SyncDoc>;
   linkRefusals: Record<string, SyncDoc>;
   goneProjectNames: GoneProjectNames;
@@ -1065,6 +1106,9 @@ interface SyncApi {
     watermark: number | null;
   }>;
   ACCOUNTS_MARK: string;
+  MATERIAL_MARK: string;
+  materialMoveReads(user: SyncUser | null | undefined, since: unknown): readonly ReadSpec[];
+  pullMaterialMoves(opts: SubPull): Promise<{ materialMoves: SyncDoc[]; watermark: number | null } | null>;
   slotLoserKey(id: string): string;
   slotLoserViews(
     losers: Readonly<Record<string, SyncDoc>> | null | undefined,
