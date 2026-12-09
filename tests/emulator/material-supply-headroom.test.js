@@ -340,11 +340,10 @@ test('MSH H1-H8 and the six-return batch', { timeout: 600000 }, async () => {
   report('H4-cap', h4cap);
   report('H4-cap-2', h4cap);
   report('H4-cap-3', h4cap);
-  // Distinct documents in the 3-child return batch: user, agreement, rev agreement,
+  // Distinct documents in the 3-child return batch, counted by hand: user, agreement, rev agreement,
   // 3 purchases, 3 purchase reversals, 3 counters. get and getAfter of one counter are one document.
-  const h4Access = 12;
-  assert.ok(h4Access <= 20);
-  console.log('MSH H4 access ' + h4Access);
+  const h4HandCount = 12;
+  console.log('MSH H4 hand count ' + h4HandCount);
 
   async function plantOriginals() {
     await admin(async d => {
@@ -398,10 +397,75 @@ test('MSH H1-H8 and the six-return batch', { timeout: 600000 }, async () => {
   report('H5-cap', h5cap);
   report('H5-cap-2', h5cap);
   report('H5-cap-3', h5cap);
-  // user, 3 originals, 3 counters, 3 sibling reversal docs.
-  const h5Access = 10;
-  assert.ok(h5Access <= 20);
-  console.log('MSH H5 access ' + h5Access);
+  // user, 3 originals, 3 counters, 3 sibling reversal docs. Hand count, not a measurement.
+  const h5HandCount = 10;
+  console.log('MSH H5 hand count ' + h5HandCount);
+
+  // H5b: three-row group reversal of a group RETURN (originals: three supplies of 10 on e1/e2/e3, then the group return G/G_2/G_3 of 5 each, counters at 5; reverse G, G_2, G_3 in one batch, counters back to 10), row and counter pads, `report()` with `low >= 150`
+  async function plantReturnGroup() {
+    await admin(async d => {
+      /** @type {Array<[string, string, number]>} */
+      const supplies = [
+        ['s1', 'e1', 3333], ['s2', 'e2', 50000], ['s3', 'e3', 30000],
+      ];
+      for (const spec of supplies) {
+        await setDoc(doc(d, 'materialMoves', spec[0]), {
+          id: spec[0], move: 'supply', agreementId: 'a1', partyId: 'p1', projectId: 'pr1', purchaseId: spec[1],
+          qty: 10, unit: 'bag', value: spec[2], deduct: false, txnDate: '2026-12-08',
+          createdAtDevice: 1, createdBy: OWNER, deviceId: 'phone', createdAtServer: new Date(),
+        });
+      }
+      /** @type {Array<[string, string, number]>} */
+      const returns = [
+        ['G', 'e1', 1666], ['G_2', 'e2', 25000], ['G_3', 'e3', 15000],
+      ];
+      for (const spec of returns) {
+        await setDoc(doc(d, 'materialMoves', spec[0]), {
+          id: spec[0], move: 'return', agreementId: 'a1', partyId: 'p1', projectId: 'pr1', purchaseId: spec[1],
+          qty: 5, unit: 'bag', value: spec[2], deduct: false, txnDate: '2026-12-08',
+          groupId: 'G', groupSize: 3, groupQty: 15,
+          createdAtDevice: 1, createdBy: OWNER, deviceId: 'phone', createdAtServer: new Date(),
+        });
+      }
+      await deleteDoc(doc(d, 'materialMoves', 'rev_G')).catch(() => {});
+      await deleteDoc(doc(d, 'materialMoves', 'rev_G_2')).catch(() => {});
+      await deleteDoc(doc(d, 'materialMoves', 'rev_G_3')).catch(() => {});
+    });
+    await freshCap('e1', 5, 'G');
+    await freshCap('e2', 5, 'G_2');
+    await freshCap('e3', 5, 'G_3');
+  }
+  function revReturnRows() {
+    return [
+      moveRow('rev_G', { move: 'return', qty: 5, value: 1666, reversesId: 'G', reversalReason: 'x', groupId: 'G', groupSize: 3, groupQty: 15 }),
+      moveRow('rev_G_2', { move: 'return', purchaseId: 'e2', qty: 5, value: 25000, reversesId: 'G_2', reversalReason: 'x', groupId: 'G', groupSize: 3, groupQty: 15 }),
+      moveRow('rev_G_3', { move: 'return', purchaseId: 'e3', qty: 5, value: 15000, reversesId: 'G_3', reversalReason: 'x', groupId: 'G', groupSize: 3, groupQty: 15 }),
+    ];
+  }
+  function revReturnCaps() {
+    return [
+      capRow('e1', 10, 'rev_G', { update: true }),
+      capRow('e2', 10, 'rev_G_2', { update: true }),
+      capRow('e3', 10, 'rev_G_3', { update: true }),
+    ];
+  }
+  const h5brow = leftOf(await ceiling('H5b-row', MOVE_ANCHOR, async () => {
+    await plantReturnGroup();
+    await commit(OWNER, revReturnRows(), revReturnCaps());
+  }), cal);
+  report('H5b-row', h5brow);
+  report('H5b-row-2', h5brow);
+  report('H5b-row-3', h5brow);
+  const h5bcap = leftOf(await ceiling('H5b-cap', CAP_UPDATE, async () => {
+    await plantReturnGroup();
+    await commit(OWNER, revReturnRows(), revReturnCaps());
+  }), cal);
+  report('H5b-cap', h5bcap);
+  report('H5b-cap-2', h5bcap);
+  report('H5b-cap-3', h5bcap);
+  // A group reversal of returns also reads rev_<purchase> on each of the three purchases.
+  const h5bHandCount = 13;
+  console.log('MSH H5b hand count ' + h5bHandCount);
 
   const h6create = leftOf(await ceiling('H6-create', CAP_CREATE, async () => {
     await dropCap('e1');
@@ -508,6 +572,45 @@ test('MSH H1-H8 and the six-return batch', { timeout: 600000 }, async () => {
   const caps = ids.map(pid => capRow(pid, 0, 'q' + pid, {
     update: true, A0: sixSpec[pid][0], N0: sixSpec[pid][1],
   }));
+  const fourIds = ['e1', 'e2', 'e3', 'e7'];
+  const fourRows = fourIds.map(pid => {
+    const value = h0(1, sixSpec[pid][0], sixSpec[pid][1]);
+    return moveRow('f' + pid, { move: 'return', purchaseId: pid, qty: 1, value });
+  });
+  const fourCaps = fourIds.map(pid => capRow(pid, 0, 'f' + pid, {
+    update: true, A0: sixSpec[pid][0], N0: sixSpec[pid][1],
+  }));
+  await commit(OWNER, fourRows, fourCaps);
+  console.log('MSH R12-four allowed');
+  await admin(async d => {
+    for (const pid of fourIds) await deleteDoc(doc(d, 'materialMoves', 'f' + pid));
+  });
+  await freshCap('e1', 1, 'seed');
+  await freshCap('e2', 1, 'seed');
+  await freshCap('e3', 1, 'seed');
+  await admin(async d => {
+    await setDoc(doc(d, 'purchaseCaps', 'e7'), {
+      purchaseId: 'e7', projectId: 'pr1', currency: 'IQD', A0: 1000, N0: 10,
+      returnedTotal: 0, returnedQty: 0, outQty: 1, lastOpId: 'seed',
+      updatedBy: OWNER, updatedAtServer: new Date(),
+    });
+  });
+  const fiveIds = ['e1', 'e2', 'e3', 'e7', 'e8'];
+  const fiveRows = fiveIds.map(pid => {
+    const value = h0(1, sixSpec[pid][0], sixSpec[pid][1]);
+    return moveRow('v' + pid, { move: 'return', purchaseId: pid, qty: 1, value });
+  });
+  const fiveCaps = fiveIds.map(pid => capRow(pid, 0, 'v' + pid, {
+    update: true, A0: sixSpec[pid][0], N0: sixSpec[pid][1],
+  }));
+  let fiveDenied = false;
+  try {
+    await commit(OWNER, fiveRows, fiveCaps);
+  } catch (err) {
+    fiveDenied = true;
+  }
+  assert.equal(fiveDenied, true);
+  console.log('MSH R12-five denied');
   let sixDenied = false;
   try {
     await commit(OWNER, rows, caps);

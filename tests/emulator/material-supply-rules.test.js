@@ -717,6 +717,31 @@ testSeq('R17 the counter names the new row of its own purchase', async () => {
     capRow('owner-1', 'e1', 1000, 'x1'),
     capRow('owner-1', 'e2', 10, 'x2'),
   ]));
+
+  // R17b: two supplies of 1000 on e1 in ONE batch (ids d1, d2, value 333333 each) with ONE counter create (outQty 1000, lastOpId d1): DENIED; twin: the same batch with only d1: ALLOWED.
+  await reseed();
+  await assertFails(send('owner-1', [
+    moveRow('owner-1', 'd1', { qty: 1000, value: 333333 }),
+    moveRow('owner-1', 'd2', { qty: 1000, value: 333333 }),
+  ], [capRow('owner-1', 'e1', 1000, 'd1')]));
+  await reseed();
+  await assertSucceeds(send('owner-1', [
+    moveRow('owner-1', 'd1', { qty: 1000, value: 333333 }),
+  ], [capRow('owner-1', 'e1', 1000, 'd1')]));
+
+  // R17c: seed (admin) supply mm1, its reversal rev_mm1, supply mm2, counter out 1000 lastOpId mm2; the owner writes the counter ALONE with outQty 0, lastOpId rev_mm1: DENIED; then the owner cancels purchase e1: DENIED (units still out).
+  await reseed(async d => {
+    await setDoc(doc(d, 'materialMoves', 'mm1'), storedMove('mm1', { value: 333333 }));
+    await setDoc(doc(d, 'materialMoves', 'rev_mm1'), storedMove('rev_mm1', {
+      reversesId: 'mm1', reversalReason: 'x', value: 333333,
+    }));
+    await setDoc(doc(d, 'materialMoves', 'mm2'), storedMove('mm2', { value: 333334 }));
+    await setDoc(doc(d, 'purchaseCaps', 'e1'), capSeed('e1', { outQty: 1000, lastOpId: 'mm2' }));
+  });
+  await assertFails(send('owner-1', [], [
+    capRow('owner-1', 'e1', 0, 'rev_mm1', { update: true }),
+  ]));
+  await assertFails(setDoc(doc(db('owner-1'), 'ledgerEntries', 'rev_e1'), purchaseRev('owner-1', 'e1')));
 });
 
 testSeq('R18 a grouped row is reversed only with its siblings', async () => {
