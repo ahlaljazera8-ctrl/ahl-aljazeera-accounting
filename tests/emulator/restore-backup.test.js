@@ -32,7 +32,7 @@ const Ledger = require('../../public/ledger.js');
 const Sync = require('../../public/sync.js');
 
 const SOURCE_ID = 'ahl-aljazeera-accounting';
-const CODE_SHA = '3c26a4346fb7fddc5fc051f96a6c6b5ec839ce6bcbc9f0188606d09fe557b972';
+const CODE_SHA = '8a4b26498b8c7bec5a6e943d6925154257340b5d770cae6a703aa0eb7fc5ed01';
 const OWNER_A = 'owner-a';
 const OWNER_B = 'owner-b';
 const SITE = 'site-1';
@@ -41,7 +41,7 @@ const EMAIL_B = 'owner-b@example.invalid';
 const EMAIL_SITE = 'site-1@example.invalid';
 const FIXTURE_PASSWORD = 'emulator-only-pass';
 const SHA = 'ab'.repeat(32);
-const EMPTY_COUNTS = ['subcontracts', 'parties', 'agreements', 'accountTxns', 'statementApprovals'];
+const EMPTY_COUNTS = ['subcontracts', 'parties', 'agreements', 'accountTxns', 'statementApprovals', 'materialMoves'];
 
 function localHost(name) {
   const raw = process.env[name];
@@ -514,17 +514,24 @@ testSeq('T-E3 full plus incremental restore keeps each new id once', async () =>
     currency: 'IQD', fxRate: 1, amount: 100, txnDate: '2026-10-30', description: 'دفع',
     createdBy: OWNER_A, createdAtServer: serverTimestamp(), deviceId: 'dev-owner-a',
   }));
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), 'materialMoves', 'incr-mm'), {
+      id: 'incr-mm', move: 'supply', agreementId: 'a1', partyId: 'p1', projectId: 'p1', purchaseId: 'e1',
+      qty: 5, unit: 'bag', value: 100, deduct: false, txnDate: '2026-10-31', createdBy: OWNER_A,
+      deviceId: 'dev-owner-a', createdAtServer: serverTimestamp(),
+    });
+  });
   h.clock.ms += 60 * 60 * 1000;
   const incr = callScript(h, () => h.ctx.incrementalBackup());
   assert.ok(incr && incr.documents && incr.documents.length);
   const names = incr.documents.map(row => row.name);
-  for (const id of ['ledgerEntries/incr-led', 'foremanMoves/incr-mv', 'subcontractAmendments/incr-am', 'accountTxns/' + txnId]) {
+  for (const id of ['ledgerEntries/incr-led', 'foremanMoves/incr-mv', 'subcontractAmendments/incr-am', 'accountTxns/' + txnId, 'materialMoves/incr-mm']) {
     assert.ok(names.some(name => name.endsWith('/' + id)), id);
   }
   const done = callScript(h, () => h.ctx.restoreFromBackup(file.getName(), target));
   assert.equal(done.phase, 'done');
   const rels = listDocs(target).map(row => row.rel);
-  for (const rel of ['ledgerEntries/incr-led', 'foremanMoves/incr-mv', 'subcontractAmendments/incr-am', 'accountTxns/' + txnId]) {
+  for (const rel of ['ledgerEntries/incr-led', 'foremanMoves/incr-mv', 'subcontractAmendments/incr-am', 'accountTxns/' + txnId, 'materialMoves/incr-mm']) {
     assert.equal(rels.filter(item => item === rel).length, 1, rel);
   }
 });

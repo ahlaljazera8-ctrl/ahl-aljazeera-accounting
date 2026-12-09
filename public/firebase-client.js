@@ -407,6 +407,7 @@ async function createFirebaseClient(mods, generation) {
             accountTxns: get(K.accountTxns, []),
             statementApprovals: get(K.statementApprovals, []),
             laborReviews: get(K.laborReviews, []),
+            materialMoves: get(K.materialMoves, []),
           });
           if (!original) {
             const found = await fsMod.getDocFromServer(fsMod.doc(fdb, 'accountTxns', clean.reversesId));
@@ -463,6 +464,7 @@ async function createFirebaseClient(mods, generation) {
         accountTxns: get(K.accountTxns, []),
         statementApprovals: get(K.statementApprovals, []),
         laborReviews: get(K.laborReviews, []),
+        materialMoves: get(K.materialMoves, []),
       });
       const col = (local && S.collectionFor(local)) || 'accountTxns';
       try {
@@ -578,6 +580,11 @@ async function createFirebaseClient(mods, generation) {
       }
       }
       await forgetGoneProjects(user, result.missingProjectIds || [], readSpec);
+      const moves = await S.pullMaterialMoves({ user, since: previousMark[S.MATERIAL_MARK], read: readSpec });
+      if (moves) {
+        set(K.materialMoves, S.mergeById(get(K.materialMoves, []), moves.materialMoves, get(K.outbox, [])));
+        set(K.pullWatermark, Object.assign({}, get(K.pullWatermark, {}) || {}, { [S.MATERIAL_MARK]: moves.watermark }));
+      }
     },
     /** @param {string} projectId */
     async deleteProject(projectId) {
@@ -729,6 +736,7 @@ function cacheSnapshot() {
     accountTxns: get(K.accountTxns, []),
     statementApprovals: get(K.statementApprovals, []),
     laborReviews: get(K.laborReviews, []),
+    materialMoves: get(K.materialMoves, []),
     slotLosers: get(K.slotLosers, {}) || {},
     linkRefusals: get(K.linkRefusals, {}) || {},
     finance: get(K.finance, {}) || {},
@@ -817,6 +825,7 @@ function writeCache(next, before) {
   set(K.accountTxns, next.accountTxns || []);
   set(K.statementApprovals, next.statementApprovals || []);
   set(K.laborReviews, next.laborReviews || []);
+  set(K.materialMoves, next.materialMoves || []);
   set(K.slotLosers, next.slotLosers || {});
   set(K.linkRefusals, next.linkRefusals || {});
   set(K.finance, next.finance);
@@ -957,7 +966,7 @@ function commitAccountFlush(result) {
   }
   if (adoptedRows.length) {
     const byId = new Map(adoptedRows.map(row => [row.id, row.remote]));
-    [[K.accountTxns, 'accountTxn'], [K.agreements, 'agreement'], [K.parties, 'party'], [K.statementApprovals, 'statementApproval'], [K.laborReviews, 'laborReview']].forEach(pair => {
+    [[K.accountTxns, 'accountTxn'], [K.agreements, 'agreement'], [K.parties, 'party'], [K.statementApprovals, 'statementApproval'], [K.laborReviews, 'laborReview'], [K.materialMoves, 'materialMove']].forEach(pair => {
       const key = /** @type {string} */ (pair[0]);
       const docType = /** @type {string} */ (pair[1]);
       const rows = /** @type {SyncDoc[]} */ (get(key, []));
@@ -968,6 +977,9 @@ function commitAccountFlush(result) {
         const remote = window.Sync.fromRemote(byId.get(row.id) || {});
         if (!remote.docType) remote.docType = /** @type {SyncDoc['docType']} */ (row.docType || docType);
         remote.id = row.id;
+        if (docType === 'materialMove' && typeof row.value === 'number' && typeof remote.value === 'number' && row.value !== remote.value) {
+          remote.previewValue = row.value;
+        }
         byId.delete(row.id);
         return remote;
       });
@@ -1131,6 +1143,7 @@ async function performFlush(token, run) {
           accountTxns: get(K.accountTxns, []),
           statementApprovals: get(K.statementApprovals, []),
           laborReviews: get(K.laborReviews, []),
+          materialMoves: get(K.materialMoves, []),
         }),
         write: async local => {
           const id = String((local && local.id) || '');
