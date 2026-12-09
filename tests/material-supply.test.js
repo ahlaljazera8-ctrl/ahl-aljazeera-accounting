@@ -1032,112 +1032,191 @@ test('U20 U28 K2 attributeReturn stays on X, otherwise takes the newest lots, an
   assert.equal(missing.totalValue, null);
 });
 
-test('U1d U20 cumulative F never falls with attributeReturn and does fall when the named purchase is popped blindly', { timeout: 180000 }, () => {
-  let falls = 0;
-  let goodSets = 0;
-  let largestDFall = 0;
-  const seeds = [11, 22, 33];
-  for (const seed of seeds) {
+test('E3 a return stored above the remaining lot value leaves one negative lot', () => {
+  const rows = [
+    move({ id: 's10', purchaseId: 'p', qty: 10, value: 100, txnDate: '2026-04-01', createdAtServer: 1, createdAtDevice: 1 }),
+    move({ id: 'r5', move: 'return', purchaseId: 'p', qty: 5, value: 120, txnDate: '2026-04-02', createdAtServer: 2, createdAtDevice: 2 }),
+  ];
+  const replay = MS.replayQueue(rows);
+  assert.deepEqual(
+    replay.lots.map(lot => [lot.qty, lot.value]),
+    [[5, -20]],
+  );
+  assert.equal(replay.negativeValueLots, 1);
+  const figures = MS.consumption(replay.lots, 0, { p: { A0: 100, N0: 10 } });
+  assert.equal(figures.D + figures.atContractorValue, figures.Vnet);
+});
+
+test('U1d U20 cumulative F never falls with attributeReturn and does fall when the named purchase is popped blindly', { timeout: 300000 }, () => {
+  function history(seed, blind) {
     const rng = mulberry32(seed);
+    let datasets = 0;
+    let falls = 0;
+    let largest = 0;
+    let dFalls = 0;
+    let dLargest = 0;
+    let returns = 0;
+    let elsewhere = 0;
     for (let n = 0; n < 2000; n++) {
-      const nOld = 4 + Math.floor(rng() * 12);
-      const nNeu = 4 + Math.floor(rng() * 12);
-      const priceNeu = 1 + Math.floor(rng() * 20);
-      const priceOld = priceNeu + 15 + Math.floor(rng() * 80);
-      const basis = {
-        old: { A0: priceOld * nOld, N0: nOld },
-        neu: { A0: priceNeu * nNeu, N0: nNeu },
-      };
-      const supplyOld = move({
-        id: 'o' + seed + '-' + n,
-        purchaseId: 'old',
-        qty: nOld,
-        value: MS.previewValue(0, nOld, basis.old.A0, basis.old.N0).value,
-        txnDate: '2026-03-01',
-        createdAtServer: 1,
-        createdAtDevice: 1,
-      });
-      const supplyNeu = move({
-        id: 'n' + seed + '-' + n,
-        purchaseId: 'neu',
-        qty: nNeu,
-        value: MS.previewValue(0, nNeu, basis.neu.A0, basis.neu.N0).value,
-        txnDate: '2026-03-02',
-        createdAtServer: 2,
-        createdAtDevice: 2,
-      });
-      const rows = [supplyOld, supplyNeu];
-      const q = 1 + Math.floor(rng() * Math.min(nOld, nNeu));
-      const E = nOld;
-      const placed = MS.attributeReturn({
-        moves: rows,
-        agreementId: 'ag',
-        unit: UNIT,
-        E,
-        q,
-        enteredPurchaseId: 'old',
-        basisOf: basis,
-      });
-      assert.equal(placed.ok, true);
-      const good = rows.slice();
-      const running = { old: nOld, neu: nNeu };
-      for (const child of placed.children) {
-        const priced = MS.returnValue(running[child.purchaseId], child.qty, basis[child.purchaseId].A0, basis[child.purchaseId].N0);
-        assert.equal(priced.value, child.value);
-        good.push(
-          move({
-            id: 'g' + seed + '-' + n + '-' + child.purchaseId,
-            move: 'return',
-            purchaseId: child.purchaseId,
-            qty: child.qty,
-            value: priced.value,
-            txnDate: '2026-03-03',
-            createdAtServer: 3,
-            createdAtDevice: 3,
-          }),
-        );
-        running[child.purchaseId] -= child.qty;
+      const np = 1 + Math.floor(rng() * 4);
+      const basis = {};
+      for (let i = 0; i < np; i++) {
+        basis['p' + i] = {
+          A0: (1 + Math.floor(rng() * 9)) * (500 + Math.floor(rng() * 89500)) + Math.floor(rng() * 1000),
+          N0: 40 + Math.floor(rng() * 660),
+        };
       }
-      const blindValue = MS.returnValue(nOld, q, basis.old.A0, basis.old.N0);
-      const blind = rows.concat([
-        move({
-          id: 'b' + seed + '-' + n,
-          move: 'return',
-          purchaseId: 'old',
-          qty: q,
-          value: blindValue.value,
-          txnDate: '2026-03-03',
-          createdAtServer: 3,
-          createdAtDevice: 3,
-        }),
-      ]);
-      function figure(list, executed, asOf) {
-        return MS.supplyPosition({
-          moves: list,
+      const rows = [];
+      const approvals = [];
+      const out = {};
+      for (const purchaseId of Object.keys(basis)) out[purchaseId] = 0;
+      let day = 1;
+      let stamp = 1;
+      const events = 8 + Math.floor(rng() * 15);
+      const dateOf = d => '2026-01-' + String(d).padStart(2, '0');
+      const executedAt = d => approvals.filter(row => row[0] <= d).reduce((sum, row) => sum + row[1], 0);
+      for (let event = 0; event < events; event++) {
+        day += Math.floor(rng() * 3);
+        const kind = 'sssrxx'[Math.floor(rng() * 6)];
+        if (kind === 's') {
+          const purchaseId = 'p' + Math.floor(rng() * np);
+          const room = basis[purchaseId].N0 - out[purchaseId];
+          if (room < 1) continue;
+          const qty = 1 + Math.floor(rng() * Math.min(room, 150));
+          const priced = MS.previewValue(out[purchaseId], qty, basis[purchaseId].A0, basis[purchaseId].N0);
+          rows.push({
+            id: 's' + stamp,
+            move: 'supply',
+            agreementId: 'ag',
+            unit: UNIT,
+            purchaseId,
+            qty,
+            value: priced.value,
+            txnDate: dateOf(day),
+            createdAtServer: stamp,
+            createdAtDevice: stamp,
+          });
+          stamp += 1;
+          out[purchaseId] += qty;
+        } else if (kind === 'x') {
+          approvals.push([day, 1 + Math.floor(rng() * 100)]);
+        } else {
+          const executed = executedAt(day);
+          const live = MS.liveMoves(rows, { agreementId: 'ag', unit: UNIT });
+          const replay = MS.replayQueue(live);
+          const held = replay.lots.reduce((sum, lot) => sum + lot.qty, 0);
+          const holdings = Math.max(0, held - executed);
+          if (holdings < 1) continue;
+          const qty = 1 + Math.floor(rng() * Math.min(holdings, 90));
+          const entered = 'p' + Math.floor(rng() * np);
+          let children;
+          if (blind) {
+            if (out[entered] < qty) continue;
+            children = [{ purchaseId: entered, qty }];
+          } else {
+            const placed = MS.attributeReturn({
+              moves: rows,
+              agreementId: 'ag',
+              unit: UNIT,
+              E: executed,
+              q: qty,
+              enteredPurchaseId: entered,
+              basisOf: basis,
+            });
+            if (!placed.ok) continue;
+            children = placed.children;
+            if (placed.placedElsewhere) elsewhere += 1;
+          }
+          returns += 1;
+          for (const child of children) {
+            const priced = MS.returnValue(out[child.purchaseId], child.qty, basis[child.purchaseId].A0, basis[child.purchaseId].N0);
+            assert.equal(priced.errors.length, 0);
+            rows.push({
+              id: 'r' + stamp,
+              move: 'return',
+              agreementId: 'ag',
+              unit: UNIT,
+              purchaseId: child.purchaseId,
+              qty: child.qty,
+              value: priced.value,
+              txnDate: dateOf(day),
+              createdAtServer: stamp,
+              createdAtDevice: stamp,
+            });
+            stamp += 1;
+            out[child.purchaseId] -= child.qty;
+          }
+        }
+      }
+      const days = [...new Set(rows.map(row => row.txnDate).concat(approvals.map(row => dateOf(row[0]))))].sort();
+      if (!rows.length) continue;
+      datasets += 1;
+      let previousF = 0;
+      let previousD = 0;
+      let fell = false;
+      let dFell = false;
+      for (const asOf of days) {
+        const position = MS.supplyPosition({
+          moves: rows,
           agreement: AGR,
           unit: UNIT,
-          executed,
+          executed: executedAt(Number(asOf.slice(8))),
           basisOf: basis,
           asOf,
-        }).referenceF;
+        });
+        assert.equal(typeof position.referenceF, 'number');
+        if (position.referenceF < previousF) {
+          fell = true;
+          largest = Math.max(largest, previousF - position.referenceF);
+        }
+        if (position.consumedValue < previousD) {
+          dFell = true;
+          dLargest = Math.max(dLargest, previousD - position.consumedValue);
+        }
+        previousF = position.referenceF;
+        previousD = position.consumedValue;
       }
-      const f1 = figure(good, 0, '2026-03-01');
-      const f2 = figure(good, E, '2026-03-02');
-      const f3 = figure(good, E, '2026-03-03');
-      assert.ok(f2 >= f1);
-      assert.ok(f3 >= f2);
-      const d2 = MS.supplyPosition({ moves: good, agreement: AGR, unit: UNIT, executed: E, basisOf: basis, asOf: '2026-03-02' }).consumedValue;
-      const d3 = MS.supplyPosition({ moves: good, agreement: AGR, unit: UNIT, executed: E, basisOf: basis, asOf: '2026-03-03' }).consumedValue;
-      if (d2 - d3 > largestDFall) largestDFall = d2 - d3;
-      const before = figure(rows, E, '2026-03-02');
-      const after = figure(blind, E, '2026-03-03');
-      if (after < before) falls += 1;
-      goodSets += 1;
+      if (fell) falls += 1;
+      if (dFell) dFalls += 1;
     }
+    return { datasets, returns, elsewhere, Ffalls: falls, FlargestFall: largest, Dfalls: dFalls, DlargestFall: dLargest };
   }
-  console.log('U1d largest D fall ' + largestDFall + ' across ' + goodSets + ' datasets; blind F falls ' + falls);
-  assert.equal(goodSets, 6000);
-  assert.ok(falls >= 1);
+
+  let datasets = 0;
+  let dFalls = 0;
+  let dLargest = 0;
+  let fFalls = 0;
+  let blindFalls = 0;
+  for (const seed of [5, 6, 7]) {
+    const placed = history(seed, false);
+    const blind = history(seed, true);
+    datasets += placed.datasets;
+    dFalls += placed.Dfalls;
+    dLargest = Math.max(dLargest, placed.DlargestFall);
+    fFalls += placed.Ffalls;
+    blindFalls += blind.Ffalls;
+    console.log(
+      'U1d seed ' +
+        seed +
+        ' datasets ' +
+        placed.datasets +
+        ' returns ' +
+        placed.returns +
+        ' placedElsewhere ' +
+        placed.elsewhere +
+        ' F falls ' +
+        placed.Ffalls +
+        ' D falls ' +
+        placed.Dfalls +
+        ' largest D fall ' +
+        placed.DlargestFall +
+        '; blind F falls ' +
+        blind.Ffalls,
+    );
+  }
+  console.log('U1d largest D fall ' + dLargest + ' in ' + dFalls + ' of ' + datasets + ' datasets; blind F falls ' + blindFalls);
+  assert.equal(fFalls, 0);
+  assert.ok(blindFalls >= 1);
 });
 
 test('U22 frozen worlds D4 and D3 match, and seeded reversals report abs(d) with no hard bound', () => {
