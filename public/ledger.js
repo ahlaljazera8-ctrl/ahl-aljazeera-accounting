@@ -5,6 +5,8 @@
 })(typeof self !== 'undefined' ? self : /** @type {Window} */ (/** @type {unknown} */ (this)), /** @returns {LedgerApi} */ function () {
   'use strict';
   const RETURNS_ON = false;
+  /** @type {boolean} */
+  const SUPPLY_ON = false;
   // data-model.md §2: expense, materials, labour, subcontractor, clientPayment.
   /** @type {Record<string, EntryTypeInfo>} */
   const ENTRY_TYPES = {
@@ -28,7 +30,7 @@
   function effect(e) { return (e.isReversal ? -1 : 1) * (TYPE_SIGN.get(String(e.entryType)) ?? 1); }
   /** @param {ForemanMove | null | undefined} m */
   function moveSign(m) { return m && m.isReversal ? -1 : 1; }
-  const APP_VERSION = 'aj-p0-v103';
+  const APP_VERSION = 'aj-p0-v104';
 
   /** @param {readonly LedgerEntry[]} entries @returns {LedgerTotals} */
   function totals(entries) {
@@ -387,6 +389,7 @@
   function validateMaterialReturn(entry, ctx, ledger, errs) {
     const user = ctx.user;
     if (!user || user.role !== 'owner') errs.push('RETURN_OWNER_ONLY');
+    let originalHasQty = false;
     const link = entry.returnsEntryId;
     if (typeof link !== 'string') errs.push('RETURN_LINK_REQUIRED');
     else {
@@ -395,6 +398,7 @@
       else if (original.entryType !== 'materials' || original.isReversal === true) errs.push('RETURN_ORIGINAL_NOT_MATERIALS');
       else {
         const errors = ctx.errors;
+        if (typeof original.qty === 'number' && Number.isFinite(original.qty)) originalHasQty = true;
         if (countedEntries(ledger, errors).some(row => row.isReversal === true && row.reversesEntryId === original.id)) errs.push('RETURN_ORIGINAL_REVERSED');
         if (entry.projectId !== original.projectId) errs.push('RETURN_PROJECT_MISMATCH');
         if (typeof entry.amount === 'number' && entry.amount > returnableLeft(original, ledger, errors)) errs.push('RETURN_OVER_CAP');
@@ -409,6 +413,7 @@
     const reason = entry.returnReason;
     if (typeof reason !== 'string' || reason.trim() === '') errs.push('RETURN_REASON_REQUIRED');
     else if (reason.length > 500) errs.push('RETURN_REASON_TOO_LONG');
+    if (originalHasQty && entry.returnQty === undefined) errs.push('RETURN_QTY_REQUIRED');
     if (entry.returnQty !== undefined) {
       const qty = entry.returnQty;
       if (typeof qty !== 'number' || !Number.isSafeInteger(qty) || qty <= 0) errs.push('RETURN_QTY_INVALID');
@@ -417,6 +422,68 @@
     else if (entry.refundTo === 'foreman') {
       if (typeof entry.foremanId !== 'string' || entry.foremanId === '') errs.push('RETURN_FOREMAN_REQUIRED');
     } else if (entry.foremanId != null && entry.foremanId !== '') errs.push('RETURN_FOREMAN_FORBIDDEN');
+  }
+
+  // Same bound as qtyOk in firestore.rules. This slice does not edit that file.
+  const SUPPLY_QTY_MAX = 100000000;
+  const SUPPLY_UNIT_MAX = 40;
+
+  /**
+   * @param {unknown} value
+   * @returns {boolean}
+   */
+  function supplyPresent(value) {
+    return value !== undefined && value !== null;
+  }
+
+  /**
+   * @param {unknown} qty
+   * @returns {boolean}
+   */
+  function supplyQtyOk(qty) {
+    return typeof qty === 'number' && Number.isSafeInteger(qty) && qty >= 1 && qty <= SUPPLY_QTY_MAX;
+  }
+
+  /**
+   * @param {unknown} unit
+   * @returns {boolean}
+   */
+  function supplyUnitOk(unit) {
+    return typeof unit === 'string' && unit.length >= 1 && unit.length <= SUPPLY_UNIT_MAX && unit === unit.trim();
+  }
+
+  /**
+   * @param {LedgerEntry} entry
+   * @param {readonly LedgerEntry[]} ledger
+   * @param {string[]} errs
+   */
+  function refuseSupplyFields(entry, ledger, errs) {
+    const hasQty = supplyPresent(entry.qty);
+    const hasUnit = supplyPresent(entry.unit);
+    if (!SUPPLY_ON) {
+      if (hasQty || hasUnit) errs.push('SUPPLY_FIELDS_OFF');
+      return;
+    }
+    if (entry.isReversal === true) {
+      const orig = ledger.find(row => row.id === entry.reversesEntryId);
+      const copyFrom = !!(orig && orig.entryType === 'materials' && orig.isReversal !== true
+        && (supplyPresent(orig.qty) || supplyPresent(orig.unit)));
+      if (copyFrom && orig) {
+        const qtySame = (supplyPresent(entry.qty) ? entry.qty : undefined) === (supplyPresent(orig.qty) ? orig.qty : undefined);
+        const unitSame = (supplyPresent(entry.unit) ? entry.unit : undefined) === (supplyPresent(orig.unit) ? orig.unit : undefined);
+        if (!qtySame || !unitSame) errs.push('PURCHASE_QTY_UNIT_PAIR');
+        return;
+      }
+      if (hasQty || hasUnit) errs.push('PURCHASE_QTY_UNIT_PAIR');
+      return;
+    }
+    if (entry.entryType !== 'materials') {
+      if (hasQty || hasUnit) errs.push('PURCHASE_QTY_UNIT_PAIR');
+      return;
+    }
+    if (hasQty !== hasUnit) errs.push('PURCHASE_QTY_UNIT_PAIR');
+    if (hasQty && !supplyQtyOk(entry.qty)) errs.push('QTY_INVALID');
+    if (hasUnit && !supplyUnitOk(entry.unit)) errs.push('UNIT_INVALID');
   }
 
   /**
@@ -488,6 +555,7 @@
     } else if ('reversesEntryId' in entry || 'reversalReason' in entry) errs.push('حقول العكس فقط لقيد العكس');
     if (entry.entryType === 'materialReturn' && entry.isReversal !== true) validateMaterialReturn(entry, ctx, ledger, errs);
     else if (entry.entryType !== 'materialReturn' && hasReturnFields(entry)) errs.push('RETURN_FIELDS_ON_OTHER_TYPE');
+    refuseSupplyFields(entry, ledger, errs);
     if ('syncState' in entry) errs.push('syncState لا يُخزَّن');
     return errs;
   }
@@ -531,6 +599,10 @@
       createdAtDevice: now, createdAtServer: null, createdBy: user.uid, deviceId };
     if (typeof orig.subcontractId === 'string' && orig.subcontractId) row.subcontractId = orig.subcontractId;
     if (typeof orig.foremanId === 'string' && orig.foremanId) row.foremanId = orig.foremanId;
+    if (SUPPLY_ON && orig.entryType === 'materials' && orig.isReversal !== true) {
+      if (typeof orig.qty === 'number') row.qty = orig.qty;
+      if (typeof orig.unit === 'string') row.unit = orig.unit;
+    }
     if (orig.entryType === 'materialReturn') {
       if (typeof orig.returnsEntryId === 'string' && orig.returnsEntryId) row.returnsEntryId = orig.returnsEntryId;
       if (typeof orig.refundTo === 'string' && orig.refundTo) row.refundTo = orig.refundTo;
@@ -1665,6 +1737,6 @@
     projectSummary, validateEntry, parseAmount, recorderName, displayRecorder, reversalId, createLedger, makeReversal, toCSV, csvCell, baghdadStamp, CSV_COLS, canExportCSV, canCreateProject, countedEntries, fmt, subcontractBalance,
     baghdadTime, entryExportFields, entryToCSV, projectEntryList, foremanBalance, validateForemanMove, foremanMoveReversal, settleGuard, foremanDeleteBlock, guardedForemanDelete, personProjectDeleteBlock,
     rememberedProjectName, deletedProjectEntries, canExportRejected, rejectedLogoutBlocked, rejectedEntriesToCSV, REJECTED_HEADERS,
-    FOREMAN_CUSTODY_COLS, FOREMAN_SUMMARY_COLS, foremanCustodyToCSV, foremanSummaryToCSV, westernDigits, APP_VERSION, RETURNS_ON, makeReturn, returnableLeft, returnForemanDefault, vendorCredit,
+    FOREMAN_CUSTODY_COLS, FOREMAN_SUMMARY_COLS, foremanCustodyToCSV, foremanSummaryToCSV, westernDigits, APP_VERSION, RETURNS_ON, SUPPLY_ON, makeReturn, returnableLeft, returnForemanDefault, vendorCredit,
     liveReturnsOf, RETURN_ERROR_TEXT, errorText, errorMessage, REFUND_LABEL, refundLabel, parseReturnQty, canRecordReturn, returnBlocksReversal, foremanReturnNotes, refundCell, returnRefCell, custodySplit };
 });

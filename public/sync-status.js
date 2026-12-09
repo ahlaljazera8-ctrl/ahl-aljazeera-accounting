@@ -155,6 +155,8 @@
     if (norm(local.createdByName) !== norm(remote.createdByName)) return false;
     if (norm(local.subcontractId) !== norm(remote.subcontractId)) return false;
     if (norm(local.foremanId) !== norm(remote.foremanId)) return false;
+    if ((local.qty == null ? undefined : local.qty) !== (remote.qty == null ? undefined : remote.qty)) return false;
+    if (norm(local.unit) !== norm(remote.unit)) return false;
     if (local.isReversal || remote.isReversal) {
       if (norm(local.reversesEntryId) !== norm(remote.reversesEntryId)) return false;
     }

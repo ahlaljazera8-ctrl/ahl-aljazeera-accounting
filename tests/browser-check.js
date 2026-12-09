@@ -4815,6 +4815,8 @@ let chrome;
   check('r1 B3: site today spent moves by 800,000', !!(b3 && b3.before != null && b3.delta === 800000 && !b3.error));
   const { runReturnsBrowser } = require('./materials-return-browser.js');
   await runReturnsBrowser({ port: debugPort, check, base: BASE });
+  const { runSupplyBrowser } = require('./supply-fields-browser.js');
+  await runSupplyBrowser({ port: debugPort, check, base: BASE });
   const p = results.filter(r => r[1]).length; console.log(`browser checks: ${p}/${results.length} passed`);
   ws.close(); chrome.kill(); process.exit(p === results.length ? 0 : 1);
 })().catch(e => { console.error(e); if (chrome) chrome.kill(); process.exit(2); });
