@@ -228,13 +228,8 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  const closing = [];
-  for (const fsdb of contexts.values()) {
-    const app = /** @type {{ delete?: () => Promise<void> }} */ (/** @type {any} */ (fsdb).app);
-    if (app && typeof app.delete === 'function') closing.push(Promise.resolve(app.delete()).catch(() => {}));
-  }
+  // cleanup() deletes the context apps. A second delete here rejects after the hook returns.
   contexts.clear();
-  await Promise.all(closing);
   if (testEnv) {
     await testEnv.clearFirestore();
     await testEnv.cleanup();
