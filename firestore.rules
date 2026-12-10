@@ -458,24 +458,24 @@ service cloud.firestore {
     // reversalKeys(method) is that list plus ['reversesId', 'reversalReason'].
     function agreementKeys(method) {
       return method == 'lump'
-        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'lumpAmount']
+        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'lumpAmount', 'materials']
         : method == 'unit'
-        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'unitRate', 'unitQty', 'unitName']
+        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'unitRate', 'unitQty', 'unitName', 'materials']
         : method == 'daily'
-        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'dayRate']
+        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'dayRate', 'materials']
         : method == 'milestone'
-        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'milestoneAmount', 'milestoneMode']
+        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'milestoneAmount', 'milestoneMode', 'materials']
         : ['id'];
     }
     function reversalKeys(method) {
       return method == 'lump'
-        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'lumpAmount', 'reversesId', 'reversalReason']
+        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'lumpAmount', 'reversesId', 'reversalReason', 'materials']
         : method == 'unit'
-        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'unitRate', 'unitQty', 'unitName', 'reversesId', 'reversalReason']
+        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'unitRate', 'unitQty', 'unitName', 'reversesId', 'reversalReason', 'materials']
         : method == 'daily'
-        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'dayRate', 'reversesId', 'reversalReason']
+        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'dayRate', 'reversesId', 'reversalReason', 'materials']
         : method == 'milestone'
-        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'milestoneAmount', 'milestoneMode', 'reversesId', 'reversalReason']
+        ? ['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'createdAtServer', 'deviceId', 'milestoneAmount', 'milestoneMode', 'reversesId', 'reversalReason', 'materials']
         : ['id'];
     }
     // == on every key of the original's group. A missing key errors and is denied.
@@ -500,6 +500,12 @@ service cloud.firestore {
           ? (data.milestoneMode == 'amount'
             && data.milestoneAmount is int && data.milestoneAmount >= 1 && data.milestoneAmount <= MAX_AMOUNT_IQD())
         : false;
+    }
+    // `materials` is written into each method list above. The emulator rejects list + list.
+    // An absent key stays valid: a legacy agreement has no field, and the server never writes a default.
+    // Present means exactly 'laborOnly' or 'withMaterials'. null, a number, a bool, a list, '' and a different case are refused.
+    function materialsOk(data) {
+      return !('materials' in data) || data.materials == 'laborOnly' || data.materials == 'withMaterials';
     }
     function headerOk(data, user) {
       return data.createdBy == request.auth.uid
@@ -634,7 +640,8 @@ service cloud.firestore {
           && idOk(d().partyId)
           && idOk(d().projectId)
           && d().partyId == party.data.id
-          && methodFieldsOk(d());
+          && methodFieldsOk(d())
+          && materialsOk(d());
       }
       /**
        * @returns {boolean}
@@ -662,6 +669,8 @@ service cloud.firestore {
           && d().currency == original.data.currency
           && d().description == original.data.description
           && groupEquals(d(), original.data)
+          // Copy the word exactly, or both sides omit it. get(..., null) makes a missing key equal null, so a reversal cannot add or drop it.
+          && d().get('materials', null) == original.data.get('materials', null)
           && d().reversalReason is string
           && d().reversalReason.size() >= 1
           && d().reversalReason.size() <= 500;
