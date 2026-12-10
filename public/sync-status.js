@@ -132,7 +132,7 @@
     if (!remote) return false;
     if (local.docType === 'party') return keysEqual(['id', 'name', 'note', 'createdBy'], local, remote);
     if (local.docType === 'agreement') {
-      return keysEqual(['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'lumpAmount', 'unitRate', 'unitQty', 'unitName', 'dayRate', 'milestoneAmount', 'milestoneMode', 'reversesId', 'reversalReason'], local, remote);
+      return keysEqual(['id', 'partyId', 'projectId', 'method', 'description', 'currency', 'createdBy', 'lumpAmount', 'unitRate', 'unitQty', 'unitName', 'dayRate', 'milestoneAmount', 'milestoneMode', 'materials', 'reversesId', 'reversalReason'], local, remote);
     }
     if (local.docType === 'statementApproval') {
       return keysEqual(['id', 'partyId', 'projectId', 'periodKind', 'periodStart', 'periodEnd', 'createdBy'], local, remote);

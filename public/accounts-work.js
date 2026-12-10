@@ -65,6 +65,7 @@
     creating: false,
     formId: '',
     method: /** @type {PayMethod} */ ('unit'),
+    materials: /** @type {'laborOnly' | 'withMaterials'} */ ('laborOnly'),
     partyId: '',
     projectId: '',
     arg: '',
@@ -75,9 +76,15 @@
   function resetForm() {
     screen.formId = '';
     screen.method = 'unit';
+    screen.materials = 'laborOnly';
     screen.partyId = '';
     screen.projectId = '';
     screen.msg = '';
+  }
+
+  // Read at call time. The one flag read in this file.
+  function supplyOn() {
+    return typeof Ledger !== 'undefined' && Ledger.SUPPLY_ON === true;
   }
 
   /**
@@ -277,6 +284,12 @@
       doc.milestoneAmount = src.milestoneAmount;
       doc.milestoneMode = 'amount';
     }
+    if (supplyOn()) {
+      const word = src.materials;
+      if (word === undefined) doc.materials = 'laborOnly';
+      else if (word === 'laborOnly' || word === 'withMaterials') doc.materials = word;
+      else return { doc: null, errors: ['materials'] };
+    }
     return { doc: /** @type {object} */ (doc), errors: [] };
   }
 
@@ -317,6 +330,7 @@
       if (agreement.milestoneAmount !== undefined) doc.milestoneAmount = agreement.milestoneAmount;
       doc.milestoneMode = agreement.milestoneMode || 'amount';
     }
+    if (agreement.materials !== undefined) doc.materials = agreement.materials;
     return { doc: /** @type {object} */ (doc), errors: [] };
   }
 
@@ -525,6 +539,7 @@
       milestoneAmount: /** @type {number} */ (plainField('cw-mile')),
       createdBy: who.createdBy,
       deviceId: who.deviceId,
+      materials: screen.materials,
     });
     if (!built.doc || built.errors.length) {
       screen.msg = sentence(built.errors);
@@ -645,7 +660,8 @@
     if (!row || typeof row.id !== 'string') return null;
     const method = row.method;
     if (method !== 'lump' && method !== 'unit' && method !== 'daily' && method !== 'milestone') return null;
-    return {
+    /** @type {StoredAgreement} */
+    const stored = {
       id: row.id,
       partyId: String(row.partyId || ''),
       projectId: String(row.projectId || ''),
@@ -660,6 +676,8 @@
       milestoneAmount: /** @type {number | undefined} */ (row.milestoneAmount),
       milestoneMode: /** @type {string | undefined} */ (row.milestoneMode),
     };
+    if (row.materials === 'laborOnly' || row.materials === 'withMaterials') stored.materials = row.materials;
+    return stored;
   }
 
   /**
@@ -718,12 +736,18 @@
       id === 'act-cancel-agreement' ||
       id === 'back-contractor' ||
       !!dataset.cmethod ||
+      !!dataset.cmaterials ||
       !!dataset.cparty ||
       !!dataset.cproj;
     if (!ours) return false;
     if (button.disabled && id.indexOf('act-') === 0) return true;
     if (dataset.cmethod === 'lump' || dataset.cmethod === 'unit' || dataset.cmethod === 'daily' || dataset.cmethod === 'milestone') {
       screen.method = dataset.cmethod;
+      if (viewApi) viewApi.render();
+      return true;
+    }
+    if (dataset.cmaterials === 'laborOnly' || dataset.cmaterials === 'withMaterials') {
+      screen.materials = dataset.cmaterials;
       if (viewApi) viewApi.render();
       return true;
     }
@@ -934,6 +958,7 @@
         unitName: textOf(bag.unitName),
         dayRate: numOf(bag.dayRate),
         milestoneAmount: numOf(bag.milestoneAmount),
+        materials: bag.materials === 'laborOnly' || bag.materials === 'withMaterials' ? bag.materials : undefined,
       },
       { parties: namedDirectory(rows(K.parties)), projects: namedDirectory(rows(K.projects)), mark },
     );
@@ -954,6 +979,18 @@
     const button = open ? '<button type="button" class="btn" id="act-new-agreement">عقد عمل جديد</button>' : '';
     const msg = screen.msg ? '<div class="msg">' + esc(screen.msg) + '</div>' : '';
     return '<div class="card"><h2>مقاول</h2>' + cards + button + msg + '</div>';
+  }
+
+  function contractTypeBlock() {
+    if (!supplyOn()) return '';
+    const laborOn = screen.materials === 'laborOnly' ? ' on' : '';
+    const withOn = screen.materials === 'withMaterials' ? ' on' : '';
+    return (
+      '<div class="note">' + esc(AccountsView.contractTypeLabel) + '</div><div class="pills">' +
+      '<button type="button" class="pill' + laborOn + '" data-cmaterials="laborOnly">' + esc(AccountsView.contractLaborOnly) + '</button>' +
+      '<button type="button" class="pill' + withOn + '" data-cmaterials="withMaterials">' + esc(AccountsView.contractWithMaterials) + '</button>' +
+      '</div>'
+    );
   }
 
   function agreementForm() {
@@ -994,6 +1031,7 @@
     return (
       '<button type="button" class="mini" id="back-contractor">رجوع</button>' +
       '<div class="card"><h2>عقد عمل جديد</h2>' +
+      contractTypeBlock() +
       '<div class="note">طريقة الدفع</div><div class="pills">' + methods + '</div>' +
       '<div class="pills">' + parties + '</div><div class="pills">' + projects + '</div>' +
       fields +

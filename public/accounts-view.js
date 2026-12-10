@@ -404,6 +404,25 @@
     daily: 'باليوم',
     milestone: 'مرحلة',
   };
+  const CONTRACT_TYPE_LABEL = 'نوع العقد';
+  const CONTRACT_LABOR = 'عمل فقط';
+  const CONTRACT_WITH = 'عمل ومواد';
+
+  // Read at call time. The one flag read in this file.
+  function supplyOn() {
+    return typeof Ledger !== 'undefined' && Ledger.SUPPLY_ON === true;
+  }
+
+  /**
+   * @param {{ materials?: 'laborOnly' | 'withMaterials' }} source
+   * @returns {string}
+   */
+  function contractTypeHtml(source) {
+    if (!supplyOn()) return '';
+    const word = source.materials === 'laborOnly' ? CONTRACT_LABOR : source.materials === 'withMaterials' ? CONTRACT_WITH : '';
+    if (!word) return '';
+    return '<div class="kv"><span>' + esc(CONTRACT_TYPE_LABEL) + '</span><b>' + esc(word) + '</b></div>';
+  }
 
   /**
    * CARD_METHOD word for an agreement method, '' when unknown.
@@ -436,6 +455,7 @@
    *   unitName?: string,
    *   dayRate?: number,
    *   milestoneAmount?: number,
+   *   materials?: 'laborOnly' | 'withMaterials',
    * }} row
    * @param {{
    *   parties?: readonly ({ id?: string, name?: string } | null | undefined)[] | null,
@@ -452,6 +472,7 @@
     let html =
       '<div class="kv"><span>المقاول</span><b>' + esc(nameOf(bag.parties, source.partyId)) + '</b></div>' +
       '<div class="kv"><span>المشروع</span><b>' + esc(nameOf(bag.projects, source.projectId)) + '</b></div>' +
+      contractTypeHtml(source) +
       '<div class="kv"><span>الوصف</span><b>' + esc(source.description || '') + '</b></div>' +
       '<div class="kv"><span>' + esc(label) + '</span>' + mark + '</div>';
     if (method === 'lump' && typeof source.lumpAmount === 'number') {
@@ -989,6 +1010,9 @@
     accountHtml,
     listHtml,
     agreementCardBody,
+    contractTypeLabel: CONTRACT_TYPE_LABEL,
+    contractLaborOnly: CONTRACT_LABOR,
+    contractWithMaterials: CONTRACT_WITH,
     statusWord,
     methodWord,
     statementFor,

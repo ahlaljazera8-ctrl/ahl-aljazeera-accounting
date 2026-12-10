@@ -1582,6 +1582,7 @@ interface AgreementDocInput {
   unitName?: string;
   dayRate?: number;
   milestoneAmount?: number;
+  materials?: 'laborOnly' | 'withMaterials';
   createdBy?: string;
   deviceId?: string;
 }
@@ -1600,6 +1601,7 @@ interface StoredAgreement {
   dayRate?: number;
   milestoneAmount?: number;
   milestoneMode?: string;
+  materials?: 'laborOnly' | 'withMaterials';
 }
 
 interface LaborWorkInput {
@@ -1669,6 +1671,7 @@ interface AccountsViewApi {
       unitName?: string;
       dayRate?: number;
       milestoneAmount?: number;
+      materials?: 'laborOnly' | 'withMaterials';
     },
     ctx: {
       parties?: ReadonlyArray<{ id?: string; name?: string } | null | undefined> | null;
@@ -1676,6 +1679,9 @@ interface AccountsViewApi {
       mark?: string;
     },
   ): string;
+  contractTypeLabel: string;
+  contractLaborOnly: string;
+  contractWithMaterials: string;
   statusWord(row: FoldDoc, index: RowIndex | null): string;
   methodWord(method: unknown): string;
 }
