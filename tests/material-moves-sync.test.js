@@ -255,8 +255,11 @@ function loadClient(supplyOn) {
 
 /**
  * @param {any[]} specs
+ * @param {{ deny?: Record<string, boolean>, rows?: Record<string, any[]> } | undefined} [opts]
  */
-function mods(specs) {
+function mods(specs, opts) {
+  const deny = opts && opts.deny;
+  const rows = opts && opts.rows;
   return {
     initializeApp() { return { name: '[DEFAULT]' }; },
     deleteApp() { return Promise.resolve(); },
@@ -282,11 +285,14 @@ function mods(specs) {
       getDoc() { return Promise.resolve({ exists() { return false; }, data() { return null; } }); },
       getDocFromServer(ref) {
         specs.push({ collection: ref.collectionName, id: ref.id });
+        if (deny && deny[ref.collectionName]) return Promise.reject({ code: 'permission-denied' });
         return Promise.resolve({ exists() { return false; }, data() { return null; } });
       },
       getDocsFromServer(src) {
         const where = (src.clauses || []).map(clause => [clause.field, clause.op, clause.value]);
         specs.push({ collection: src.collectionName, where });
+        if (deny && deny[src.collectionName]) return Promise.reject({ code: 'permission-denied' });
+        if (rows && rows[src.collectionName]) return Promise.resolve({ docs: rows[src.collectionName] });
         if (src.collectionName === 'materialMoves') {
           return Promise.resolve({
             docs: [{
@@ -584,4 +590,78 @@ test('S3-T10 client cache, pull, and preview', async () => {
   const same = adopted.get(adopted.K.materialMoves, [])[0];
   assert.equal(same.value, 333333);
   assert.equal(Object.prototype.hasOwnProperty.call(same, 'previewValue'), false);
+});
+
+test('S3b-T8 a denied materialMoves read is last, after accounts, terms, and gone projects', async () => {
+  await withSupply(async () => {
+    const on = loadClient(true);
+    /** @type {any[]} */
+    const reads = [];
+    on.set(on.K.projects, [{ id: 'gone1', name: 'G', currency: 'IQD', createdAtServer: 10 }]);
+    on.set(on.K.materialMoves, [{ id: 'kept' }]);
+    on.set(on.K.pullWatermark, { accounts: 7 });
+    on.set(on.K.outbox, []);
+    on.deleteRemovedLocalIds = () => Promise.resolve();
+    const fb = await on.createFirebaseClient(mods(reads, {
+      deny: { materialMoves: true },
+      rows: {
+        parties: [{
+          data() {
+            return { id: 'pa1', name: 'K', createdBy: 'owner-a', deviceId: 'd', createdAtServer: 50 };
+          },
+        }],
+        subcontracts: [{
+          data() {
+            return {
+              id: 'sc1', projectId: 'pr1', name: 'n', work: '', agreedOn: '2026-12-01',
+              createdBy: 'owner-a', createdAtServer: 40,
+            };
+          },
+        }],
+      },
+    }), on.fbGeneration);
+    await assert.rejects(() => fb.pull(OWNER), (/** @type {{ code?: string }} */ err) => err.code === 'permission-denied');
+    const names = reads.map(spec => spec.collection);
+    assert.equal(names[names.length - 1], 'materialMoves');
+    assert.equal(names.filter(name => name === 'materialMoves').length, 1);
+    assert.ok(names.indexOf('parties') >= 0 && names.indexOf('parties') < names.length - 1);
+    const termsAt = names.indexOf('subcontractTerms');
+    const goneAt = names.lastIndexOf('projects');
+    assert.ok(termsAt >= 0 && termsAt < names.length - 1);
+    assert.equal(reads[termsAt].id, 'sc1');
+    assert.ok(goneAt > termsAt && goneAt < names.length - 1);
+    assert.equal(reads[goneAt].id, 'gone1');
+    assert.equal(on.get(on.K.projects, []).some(row => row && row.id === 'gone1'), false);
+    assert.equal(on.get(on.K.parties, []).length, 1);
+    assert.equal(on.get(on.K.parties, [])[0].id, 'pa1');
+    assert.deepEqual(on.get(on.K.materialMoves, []), [{ id: 'kept' }]);
+    const mark = on.get(on.K.pullWatermark, {});
+    assert.equal(Object.prototype.hasOwnProperty.call(mark, 'materialMoves'), false);
+    assert.equal(mark.accounts, 50);
+  });
+});
+
+test('S3b-T9 deduct is strict on a supply, a closeOut, and a roundSettle', () => {
+  assert.equal(Status.sameContent(LOCAL, Object.assign(withoutType(LOCAL), { deduct: false })), true);
+  for (const bad of ['false', 0, null, undefined]) {
+    const remote = withoutType(LOCAL);
+    if (bad === undefined) delete remote.deduct;
+    else /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (remote)).deduct = bad;
+    assert.equal(Status.sameContent(LOCAL, remote), false);
+  }
+  const yes = Object.assign({}, LOCAL, { deduct: true });
+  assert.equal(Status.sameContent(yes, Object.assign(withoutType(yes), { deduct: 'true' })), false);
+  assert.equal(Status.sameContent(yes, Object.assign(withoutType(yes), { deduct: 1 })), false);
+  for (const row of [CO, RS]) {
+    assert.equal(Status.sameContent(row, Object.assign(withoutType(row), { deduct: false })), true);
+    assert.equal(Status.sameContent(row, Object.assign(withoutType(row), { deduct: 'false' })), false);
+    assert.equal(Status.sameContent(row, Object.assign(withoutType(row), { deduct: 0 })), false);
+    const missing = withoutType(row);
+    delete missing.deduct;
+    assert.equal(Status.sameContent(row, missing), false);
+    assert.equal(Status.sameContent(row, Object.assign(withoutType(row), { deduct: null })), false);
+    const on = Object.assign({}, row, { deduct: true });
+    assert.equal(Status.sameContent(on, Object.assign(withoutType(on), { deduct: 'true' })), false);
+    assert.equal(Status.sameContent(on, Object.assign(withoutType(on), { deduct: 1 })), false);
+  }
 });

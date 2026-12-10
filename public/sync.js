@@ -1053,6 +1053,180 @@
     return (read.lastOpId || null) !== (now.lastOpId || null);
   }
 
+  const MOVE_CAP_COLLECTION = 'purchaseCaps';
+
+  /**
+   * @param {unknown} qty
+   * @returns {qty is number}
+   */
+  function moveQtyOk(qty) {
+    return typeof qty === 'number' && Number.isSafeInteger(qty) && qty >= 1;
+  }
+
+  /**
+   * The one purchase a material row moves, or null. A reversal's kind is its own move.
+   * closeOut, roundSettle, a missing id or purchaseId, and a non-integer qty give null.
+   * @param {SyncDoc | null | undefined} doc
+   * @returns {{ opId: string, purchaseId: string, kind: 'supply' | 'return' | 'supplyRev' | 'returnRev', qty: number } | null}
+   */
+  function moveCapOpOf(doc) {
+    if (!doc || typeof doc.id !== 'string' || !doc.id) return null;
+    if (typeof doc.purchaseId !== 'string' || !doc.purchaseId) return null;
+    if (!moveQtyOk(doc.qty)) return null;
+    const qty = /** @type {number} */ (doc.qty);
+    const move = doc.move;
+    if (typeof doc.reversesId === 'string' && doc.reversesId) {
+      if (move === 'supply') return { opId: doc.id, purchaseId: doc.purchaseId, kind: 'supplyRev', qty };
+      if (move === 'return') return { opId: doc.id, purchaseId: doc.purchaseId, kind: 'returnRev', qty };
+      return null;
+    }
+    if (move === 'supply') return { opId: doc.id, purchaseId: doc.purchaseId, kind: 'supply', qty };
+    if (move === 'return') return { opId: doc.id, purchaseId: doc.purchaseId, kind: 'return', qty };
+    return null;
+  }
+
+  /**
+   * H0(x) = floor((2*x*A0 + N0) / (2*N0)). Ceiling is MAX_CONTRACT.
+   * @param {number} x
+   * @param {number} A0
+   * @param {number} N0
+   * @returns {number | null}
+   */
+  function moveH0(x, A0, N0) {
+    if (!Number.isSafeInteger(x) || x < 0) return null;
+    if (!Number.isSafeInteger(A0) || A0 < 0 || A0 > MAX_CONTRACT) return null;
+    if (!Number.isSafeInteger(N0) || N0 < 1) return null;
+    const value = (2n * BigInt(x) * BigInt(A0) + BigInt(N0)) / (2n * BigInt(N0));
+    if (value < 0n || value > BigInt(MAX_CONTRACT)) return null;
+    const n = Number(value);
+    return Number.isSafeInteger(n) ? n : null;
+  }
+
+  /**
+   * @param {number} hi
+   * @param {number} lo
+   * @returns {number | null}
+   */
+  function moveDelta(hi, lo) {
+    if (!Number.isSafeInteger(hi) || !Number.isSafeInteger(lo) || hi < lo) return null;
+    const value = hi - lo;
+    if (value < 0 || value > MAX_CONTRACT) return null;
+    return value;
+  }
+
+  /**
+   * Mirror of the purchase counter. prev null creates from the purchase.
+   * A reversal copies the original server value and does not recompute it.
+   * @param {{
+   *   op: { opId: string, purchaseId: string, kind: 'supply' | 'return' | 'supplyRev' | 'returnRev', qty: number },
+   *   prev: { purchaseId?: string, projectId?: string, currency?: string, A0?: number, N0?: number, returnedTotal?: number, returnedQty?: number, outQty?: number, lastOpId?: string } | null,
+   *   purchase: SyncDoc | null,
+   *   purchaseLive: boolean,
+   *   original: SyncDoc | null,
+   * }} input
+   * @returns {{ ok: true, value: number, cap: { purchaseId: string, projectId: string, currency: string, A0: number, N0: number, returnedTotal: number, returnedQty: number, outQty: number, lastOpId: string } } | { ok: false, reason: 'noqty' | 'purchase' | 'dead' | 'over' | 'out' | 'original' | 'bad' }}
+   */
+  function moveCapStep(input) {
+    const op = input && input.op;
+    const prev = input ? input.prev : null;
+    const purchase = input ? input.purchase : null;
+    const purchaseLive = !!(input && input.purchaseLive);
+    const original = input ? input.original : null;
+    if (!op || typeof op.opId !== 'string' || typeof op.purchaseId !== 'string' || !moveQtyOk(op.qty)) {
+      return { ok: false, reason: 'bad' };
+    }
+    const kind = op.kind;
+    if (kind !== 'supply' && kind !== 'return' && kind !== 'supplyRev' && kind !== 'returnRev') {
+      return { ok: false, reason: 'bad' };
+    }
+    if (!purchase || purchase.entryType !== 'materials' || purchase.direction !== 'expense' || purchase.isReversal !== false) {
+      return { ok: false, reason: 'purchase' };
+    }
+    const amount = purchase.amount;
+    const purchaseQty = purchase.qty;
+    if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount < 0 || amount > MAX_CONTRACT
+      || typeof purchaseQty !== 'number' || !Number.isSafeInteger(purchaseQty) || purchaseQty < 1) {
+      return { ok: false, reason: 'noqty' };
+    }
+    if ((kind === 'supply' || kind === 'returnRev') && !purchaseLive) return { ok: false, reason: 'dead' };
+    const reversedMove = kind === 'supplyRev' ? 'supply' : 'return';
+    if (kind === 'supplyRev' || kind === 'returnRev') {
+      if (!original || original.move !== reversedMove || original.qty !== op.qty || original.purchaseId !== op.purchaseId) {
+        return { ok: false, reason: 'original' };
+      }
+      if (typeof original.value !== 'number' || !Number.isSafeInteger(original.value) || original.value < 0 || original.value > MAX_CONTRACT) {
+        return { ok: false, reason: 'bad' };
+      }
+    }
+    /** @type {number} */
+    let A0;
+    /** @type {number} */
+    let N0;
+    /** @type {string} */
+    let projectId;
+    /** @type {string} */
+    let currency;
+    /** @type {number} */
+    let returnedTotal;
+    /** @type {number} */
+    let returnedQty;
+    /** @type {number} */
+    let prevOut;
+    if (prev) {
+      if (prev.purchaseId !== op.purchaseId) return { ok: false, reason: 'bad' };
+      if (typeof prev.A0 !== 'number' || !Number.isSafeInteger(prev.A0) || prev.A0 < 0 || prev.A0 > MAX_CONTRACT) return { ok: false, reason: 'bad' };
+      if (typeof prev.N0 !== 'number' || !Number.isSafeInteger(prev.N0) || prev.N0 < 1) return { ok: false, reason: 'bad' };
+      if (typeof prev.projectId !== 'string' || !prev.projectId || typeof prev.currency !== 'string' || !prev.currency) return { ok: false, reason: 'bad' };
+      if (typeof prev.returnedTotal !== 'number' || !Number.isSafeInteger(prev.returnedTotal) || prev.returnedTotal < 0) return { ok: false, reason: 'bad' };
+      if (typeof prev.returnedQty !== 'number' || !Number.isSafeInteger(prev.returnedQty) || prev.returnedQty < 0) return { ok: false, reason: 'bad' };
+      if (typeof prev.outQty !== 'number' || !Number.isSafeInteger(prev.outQty) || prev.outQty < 0) return { ok: false, reason: 'bad' };
+      A0 = prev.A0;
+      N0 = prev.N0;
+      projectId = prev.projectId;
+      currency = prev.currency;
+      returnedTotal = prev.returnedTotal;
+      returnedQty = prev.returnedQty;
+      prevOut = prev.outQty;
+    } else if (kind !== 'supply') {
+      return { ok: false, reason: 'out' };
+    } else {
+      if (typeof purchase.projectId !== 'string' || !purchase.projectId || typeof purchase.currency !== 'string' || !purchase.currency) {
+        return { ok: false, reason: 'bad' };
+      }
+      A0 = amount;
+      N0 = purchaseQty;
+      projectId = purchase.projectId;
+      currency = purchase.currency;
+      returnedTotal = 0;
+      returnedQty = 0;
+      prevOut = 0;
+    }
+    const raising = kind === 'supply' || kind === 'returnRev';
+    const next = raising ? prevOut + op.qty : prevOut - op.qty;
+    if (next < 0) return { ok: false, reason: 'out' };
+    if (next + returnedQty > N0) return { ok: false, reason: 'over' };
+    /** @type {number | null | undefined} */
+    let value;
+    if (kind === 'supplyRev' || kind === 'returnRev') value = /** @type {number} */ (original && original.value);
+    else if (kind === 'supply') {
+      const hi = moveH0(next, A0, N0);
+      const lo = moveH0(prevOut, A0, N0);
+      value = hi == null || lo == null ? null : moveDelta(hi, lo);
+    } else {
+      const hi = moveH0(prevOut, A0, N0);
+      const lo = moveH0(next, A0, N0);
+      value = hi == null || lo == null ? null : moveDelta(hi, lo);
+    }
+    if (value == null) return { ok: false, reason: 'bad' };
+    return {
+      ok: true,
+      value,
+      cap: {
+        purchaseId: op.purchaseId, projectId, currency, A0, N0, returnedTotal, returnedQty, outQty: next, lastOpId: op.opId,
+      },
+    };
+  }
+
   /**
    * Earlier rev_/rej_ of the previous deduct position. Not a parent pointer.
    * @param {SyncDoc | null | undefined} doc
@@ -1285,6 +1459,18 @@
       }
       try {
         await write(local);
+        if (local.docType === 'materialMove' && typeof readServer === 'function') {
+          try {
+            const remoteMove = /** @type {SyncDoc | null | undefined} */ (await readServer(local));
+            if (remoteMove && Status && Status.sameContent(local, /** @type {SyncRow} */ (remoteMove))) {
+              adoptServer(local, remoteMove);
+              continue;
+            }
+          } catch (readErr) {
+            const readFailure = /** @type {SyncFailure} */ (readErr);
+            if (Status && Status.isDeadAuth(readFailure)) { keepId(id); return pack(true); }
+          }
+        }
         syncId(id);
       } catch (err) {
         const failure = /** @type {SyncFailure} */ (err);
@@ -1392,6 +1578,7 @@
     readSetKey, readSetChanged, stripMoney, termsPayload, subcontractReads, pullSubcontracts,
     exactProjectName, projectDeleteDocs, projectDeleteBatches, missingRequestedIds, dropProjectLocal,
     queueRefusal, localDoc, accountReads, pullAccounts, ACCOUNTS_MARK, MATERIAL_MARK, materialMoveReads, pullMaterialMoves, slotLoserKey, slotLoserViews, linkRefusalViews,
+    moveCapOpOf, moveCapStep, MOVE_CAP_COLLECTION,
   };
   return Object.assign(api, {
     capOpOf, capSeed, capStep, capChanged, CAP_COLLECTION, CAP_TRIES, CAP_OVER,

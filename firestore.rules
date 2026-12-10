@@ -12,6 +12,8 @@ service cloud.firestore {
     function isSite() { return allowlisted() && me().role == 'site' && me().active == true; }
     function assigned(pid) { return pid in me().get('assignedProjectIds', []); }
     function entryPath(id) { return /databases/$(database)/documents/ledgerEntries/$(id); }
+    function capPath(id) { return /databases/$(database)/documents/purchaseCaps/$(id); }
+    function movePath(id) { return /databases/$(database)/documents/materialMoves/$(id); }
     function laborReviewPath(id) { return /databases/$(database)/documents/laborReviews/$(id); }
     function projectPath(id) { return /databases/$(database)/documents/projects/$(id); }
     function foremanPath(id) { return /databases/$(database)/documents/foremen/$(id); }
@@ -150,6 +152,8 @@ service cloud.firestore {
           && d().reversalReason.size() > 0
           && d().reversalReason.size() <= 500
           && (owner || (site && orig.createdBy == request.auth.uid))
+          // A plain get() of a missing counter is an evaluation error and would deny every ordinary purchase reversal (A1/A2).
+          && (orig.entryType != 'materials' || !existsAfter(capPath(d().reversesEntryId)) || (getAfter(capPath(d().reversesEntryId)).data.returnedTotal == 0 && getAfter(capPath(d().reversesEntryId)).data.outQty == 0))
           && (('foremanId' in orig) ? (d().foremanId == orig.foremanId) : !('foremanId' in d()))
           && !(('description' in d()) && d().description is string
                && d().description.split(';')[0] == 'L:' + d().reversesEntryId
@@ -1330,6 +1334,137 @@ service cloud.firestore {
       allow read: if accountRead();
       allow create: if reviewCreate();
       allow update, delete: if false;
+    }
+
+    // Material given to a contractor, taken back, or the cancellation of such a record.
+    // closeOut and roundSettle are not leaves: a move other than supply or return is denied.
+    // outQty is the counter. There is no outValue: stored supply values minus stored return
+    // values equal H0(outQty), so a leaf needs only A0, N0 and outQty (plan r12:643).
+    // lastOpId names the materialMoves row written in this same batch (N-R8-1).
+    // existsAfter, not the pre-state: a batch that reverses the purchase and raises out is denied (D1/D2).
+    match /materialMoves/{id} {
+      function agreementPath(aid) { return /databases/$(database)/documents/agreements/$(aid); }
+      function H0(x, a, n) { return (2 * x * a + n) / (2 * n); }
+      function sibOk(o, rid, k) {
+        let sib = k == 1 ? o.groupId : (k == 2 ? o.groupId + '_2' : o.groupId + '_3');
+        return k > o.groupSize || sib == rid || existsAfter(movePath('rev_' + sib));
+      }
+      function groupShape(r) {
+        let n = ('groupId' in r ? 1 : 0) + ('groupSize' in r ? 1 : 0) + ('groupQty' in r ? 1 : 0);
+        return n == 0 || (n == 3 && idOk(r.groupId) && r.groupSize is int && r.groupSize >= 1 && r.groupSize <= 3 && qtyOk(r.groupQty));
+      }
+      function reversalLeaf(r) {
+        let o = get(movePath(r.reversesId)).data;
+        let cap = getAfter(capPath(o.purchaseId)).data;
+        let before = get(capPath(o.purchaseId)).data.outQty;
+        return idOk(r.reversesId)
+          && id == 'rev_' + r.reversesId
+          && r.reversalReason is string && r.reversalReason.size() >= 1 && r.reversalReason.size() <= 500
+          && r.keys().hasOnly(['id', 'move', 'agreementId', 'partyId', 'projectId', 'purchaseId', 'enteredPurchaseId', 'groupId', 'groupSize', 'groupQty', 'qty', 'unit', 'value', 'deduct', 'txnDate', 'note', 'createdAtDevice', 'createdBy', 'createdByName', 'createdAtServer', 'deviceId', 'reversesId', 'reversalReason'])
+          && !('reversesId' in o)
+          && (o.move == 'supply' || o.move == 'return')
+          && r.move == o.move && r.agreementId == o.agreementId && r.partyId == o.partyId && r.projectId == o.projectId
+          && r.purchaseId == o.purchaseId && r.qty == o.qty && r.unit == o.unit && r.value == o.value
+          && r.deduct == o.deduct && r.txnDate == o.txnDate
+          && r.get('enteredPurchaseId', null) == o.get('enteredPurchaseId', null)
+          && r.get('groupId', null) == o.get('groupId', null)
+          && r.get('groupSize', null) == o.get('groupSize', null)
+          && r.get('groupQty', null) == o.get('groupQty', null)
+          && r.get('note', null) == o.get('note', null)
+          && cap.lastOpId == id
+          && (o.move == 'supply'
+              ? (cap.outQty == before - r.qty && cap.outQty >= 0)
+              : (cap.outQty == before + r.qty && cap.outQty + cap.returnedQty <= cap.N0))
+          && (!('groupId' in o) || (sibOk(o, r.reversesId, 1) && sibOk(o, r.reversesId, 2) && sibOk(o, r.reversesId, 3)));
+      }
+      function createLeaf(r) {
+        let agreement = get(agreementPath(r.agreementId)).data;
+        let purchase = get(entryPath(r.purchaseId)).data;
+        let cap = getAfter(capPath(r.purchaseId)).data;
+        let supply = r.move == 'supply';
+        let before = supply ? (exists(capPath(r.purchaseId)) ? get(capPath(r.purchaseId)).data.outQty : 0) : get(capPath(r.purchaseId)).data.outQty;
+        return r.keys().hasOnly(['id', 'move', 'agreementId', 'partyId', 'projectId', 'purchaseId', 'enteredPurchaseId', 'groupId', 'groupSize', 'groupQty', 'qty', 'unit', 'value', 'deduct', 'txnDate', 'note', 'createdAtDevice', 'createdBy', 'createdByName', 'createdAtServer', 'deviceId'])
+          && (supply || r.move == 'return')
+          && idOk(r.agreementId) && idOk(r.purchaseId)
+          && qtyOk(r.qty)
+          && (!('groupId' in r) || r.id == r.groupId || (r.groupSize >= 2 && r.id == r.groupId + '_2') || (r.groupSize == 3 && r.id == r.groupId + '_3'))
+          && agreement.method == 'unit' && agreement.partyId == r.partyId && agreement.projectId == r.projectId
+          && !exists(agreementPath('rev_' + r.agreementId))
+          && purchase.entryType == 'materials' && purchase.direction == 'expense' && purchase.isReversal == false
+          && purchase.projectId == r.projectId && r.unit == purchase.get('unit', null)
+          && !existsAfter(entryPath('rev_' + r.purchaseId))
+          && cap.lastOpId == id
+          && (supply
+              ? (cap.outQty == before + r.qty && cap.outQty + cap.returnedQty <= cap.N0
+                 && r.value == H0(cap.outQty, cap.A0, cap.N0) - H0(before, cap.A0, cap.N0))
+              : (r.qty <= before && cap.outQty == before - r.qty
+                 && r.value == H0(before, cap.A0, cap.N0) - H0(cap.outQty, cap.A0, cap.N0)));
+      }
+      function moveCreate() {
+        let r = request.resource.data;
+        let user = get(userPath(request.auth.uid));
+        return ownerOk(user)
+          && headerOk(r, user)
+          && idOk(id) && r.id == id
+          && r.deduct is bool
+          && r.value is int && r.value >= 0 && r.value <= MAX_AMOUNT_IQD()
+          && entryDateOk(r.txnDate)
+          && r.createdAtDevice is int && r.createdAtDevice >= 0
+          && (!('note' in r) || (r.note is string && r.note.size() <= 500))
+          && (!('enteredPurchaseId' in r) || idOk(r.enteredPurchaseId))
+          && groupShape(r)
+          && ('reversesId' in r ? reversalLeaf(r) : createLeaf(r));
+      }
+      allow read: if accountRead();
+      allow create: if moveCreate();
+      allow update, delete: if false;
+    }
+
+    match /purchaseCaps/{pid} {
+      function d() { return request.resource.data; }
+      function capKeysOk() {
+        return d().keys().hasOnly(['purchaseId', 'projectId', 'currency', 'A0', 'N0', 'returnedTotal', 'returnedQty', 'outQty', 'lastOpId', 'updatedBy', 'updatedAtServer'])
+          && d().keys().hasAll(['purchaseId', 'projectId', 'currency', 'A0', 'N0', 'returnedTotal', 'returnedQty', 'outQty', 'lastOpId', 'updatedBy', 'updatedAtServer']);
+      }
+      // returnedQty stays 0 on create only. An update keeps the stored vendor-return fields (E6).
+      function purchaseCapWrite(prevOut) {
+        let user = get(userPath(request.auth.uid));
+        let op = getAfter(movePath(d().lastOpId)).data;
+        return ownerOk(user)
+          && idOk(pid) && d().purchaseId == pid && capKeysOk()
+          && idOk(d().lastOpId) && !exists(movePath(d().lastOpId))
+          && op.purchaseId == pid && op.projectId == d().projectId
+          && d().outQty is int && d().outQty >= 0 && d().outQty + d().returnedQty <= d().N0
+          && d().updatedBy == request.auth.uid && d().updatedAtServer == request.time
+          && ('reversesId' in op
+              ? (op.move == 'supply'
+                  ? d().outQty == prevOut - op.qty
+                  : (op.move == 'return' && d().outQty == prevOut + op.qty && !existsAfter(entryPath('rev_' + pid))))
+              : (op.move == 'supply'
+                  ? (d().outQty == prevOut + op.qty && !existsAfter(entryPath('rev_' + pid)))
+                  : (op.move == 'return' && d().outQty == prevOut - op.qty)));
+      }
+      function purchaseCapCreate() {
+        let purchase = get(entryPath(pid)).data;
+        return purchase.entryType == 'materials' && purchase.direction == 'expense' && purchase.isReversal == false
+          && d().N0 is int && d().N0 >= 1 && d().A0 is int && d().A0 >= 0
+          && d().A0 == purchase.amount && d().N0 == purchase.get('qty', null)
+          && d().projectId == purchase.projectId && d().currency == purchase.currency
+          && d().returnedTotal == 0 && d().returnedQty == 0
+          && !('reversesId' in getAfter(movePath(d().lastOpId)).data)
+          && purchaseCapWrite(0);
+      }
+      function purchaseCapUpdate() {
+        let stored = resource.data;
+        return d().purchaseId == stored.purchaseId && d().projectId == stored.projectId && d().currency == stored.currency
+          && d().A0 == stored.A0 && d().N0 == stored.N0
+          && d().returnedTotal == stored.returnedTotal && d().returnedQty == stored.returnedQty
+          && purchaseCapWrite(stored.outQty);
+      }
+      allow read: if accountRead();
+      allow create: if purchaseCapCreate();
+      allow update: if purchaseCapUpdate();
+      allow delete: if false;
     }
 
     function metaPath(id) { return /databases/$(database)/documents/receiptMeta/$(id); }

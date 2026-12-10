@@ -24,9 +24,9 @@ The paste is not finished until that run has completed after the prompt was acce
 
 The seed list is the 15 top-level collections at v88, plus `receiptMeta`, `receiptUsage`, and `materialMoves`:
 
-`ledgerEntries`, `projects`, `users`, `projectFinance`, `subcontracts`, `subcontractTerms`, `subcontractAmendments`, `foremen`, `foremanMoves`, `parties`, `agreements`, `accountTxns`, `advanceCaps`, `statementApprovals`, `laborReviews`, `materialMoves`, `receiptMeta`, `receiptUsage`.
+`ledgerEntries`, `projects`, `users`, `projectFinance`, `subcontracts`, `subcontractTerms`, `subcontractAmendments`, `foremen`, `foremanMoves`, `parties`, `agreements`, `accountTxns`, `advanceCaps`, `purchaseCaps`, `statementApprovals`, `laborReviews`, `materialMoves`, `receiptMeta`, `receiptUsage`.
 
-`advanceCaps` and `receiptUsage` stay on the daily file. `laborReviews`, `receiptMeta`, and `materialMoves` are also in the 6-hour incremental. `receiptPhotos` is excluded from discovery, the daily file, the incremental files, the diff, and every restore list. The sidecar `counts` has no `receiptPhotos` key. No settings collection is seeded.
+`advanceCaps`, `purchaseCaps`, and `receiptUsage` stay on the daily file. `laborReviews`, `receiptMeta`, and `materialMoves` are also in the 6-hour incremental. `receiptPhotos` is excluded from discovery, the daily file, the incremental files, the diff, and every restore list. The sidecar `counts` has no `receiptPhotos` key. No settings collection is seeded.
 
 ## Receipt photos
 
