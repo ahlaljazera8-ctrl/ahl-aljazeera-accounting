@@ -346,6 +346,31 @@ test('S5-T2 withMaterials recomputes net, payable and recoverable by D', () => {
   sameExcept(low, lowPlain, ['net', 'payableGross', 'payable', 'recoverable']);
 });
 
+test('S5-T2c an approval after periodEnd stays out of the deduction', () => {
+  const early = laborDocs(5000, 10, '2026-12-01');
+  const late = laborDocs(5000, 10, '2026-12-20').map(row => {
+    const copy = Object.assign({}, row);
+    if (copy.purpose === 'laborQty') copy.id = 'm-late';
+    else {
+      copy.id = 'appr_m-late';
+      copy.targetId = 'm-late';
+    }
+    return copy;
+  });
+  const docs = early.concat(late);
+  const agree = agreement();
+  const end = '2026-12-10';
+  const index = Accounts.rowIndex(docs, {});
+  assert.equal(MS.executedQty(docs, index, agree, end), 10);
+  assert.equal(Statement.approvedUnitQty(docs, [agree], PARTY, index, JOB), 20);
+  const atEnd = MS.balancesWithSupply(docs, {
+    agreements: [agree],
+    moves: [supplyMove({ txnDate: '2026-12-01' })],
+    purchases: [purchase()],
+  }, { partyId: PARTY, projectId: JOB, periodEnd: end });
+  assert.equal(atEnd.supplyDeducted, 1000);
+});
+
 test('S5-T3b a lump withMaterials agreement with a deduct snapshot deducts nothing', () => {
   const docs = laborDocs(5000, 10);
   const move = supplyMove({ deduct: true, qty: 1000, value: 100000 });
@@ -1113,6 +1138,7 @@ test('S5-X2b every renderer that skips a supply line emits none', () => {
       const kept = lines.filter(line => line.key !== Accounts.SUPPLY_LINE_KEY);
       assert.equal(supply.length, 1);
       assert.notEqual(supply[0].amount, 0);
+      // The two extra rows are the period bounds in statementHtml, not statement lines.
       assert.equal(html.split('<div class="kv"').length - 1, kept.length + 2);
       assert.equal(html.includes('<span></span>'), false);
 
