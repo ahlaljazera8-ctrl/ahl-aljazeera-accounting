@@ -346,6 +346,27 @@ test('S5-T2 withMaterials recomputes net, payable and recoverable by D', () => {
   sameExcept(low, lowPlain, ['net', 'payableGross', 'payable', 'recoverable']);
 });
 
+test('S5-T3b a lump withMaterials agreement with a deduct snapshot deducts nothing', () => {
+  const docs = laborDocs(5000, 10);
+  const move = supplyMove({ deduct: true, qty: 1000, value: 100000 });
+  assert.equal(move.deduct, true);
+  assert.ok(move.qty > 0 && move.value > 0);
+  const filter = { partyId: PARTY, projectId: JOB };
+  const purchases = [purchase()];
+  const lump = MS.balancesWithSupply(docs, {
+    agreements: [agreement({ method: 'lump', materials: 'withMaterials', lumpAmount: 8000 })],
+    moves: [move],
+    purchases,
+  }, filter);
+  const unit = MS.balancesWithSupply(docs, {
+    agreements: [agreement()],
+    moves: [move],
+    purchases,
+  }, filter);
+  assert.equal(unit.supplyDeducted, 1000);
+  assert.equal(lump.supplyDeducted, 0);
+});
+
 test('S5-T3 legacy and non-unit agreements deduct nothing', () => {
   const { docs, supply, filter } = unitCase(5000);
   const plain = Accounts.balances(docs, filter);
@@ -418,6 +439,15 @@ test('S5-T5 agreements and units do not mix, and a reversed or refused agreement
   );
   assert.equal(refused.supplyDeducted, 0);
   assert.equal(refused.net, Accounts.balances(laborDocs(5000, 10), filter).net);
+});
+
+test('S5-T6b a supply after periodEnd that crosses the first lot stays out', () => {
+  const docs = laborDocs(5000, 10, '2026-12-01');
+  const first = supplyMove({ id: 'mv-first', txnDate: '2026-12-01', qty: 5, value: 500, purchaseId: 'buy-1' });
+  const later = supplyMove({ id: 'mv-later', txnDate: '2026-12-20', qty: 10, value: 2000, purchaseId: 'buy-2' });
+  const supply = { agreements: [agreement()], moves: [first, later], purchases: [purchase(), purchase({ id: 'buy-2', amount: 2000, qty: 10 })] };
+  const atEnd = MS.balancesWithSupply(docs, supply, { partyId: PARTY, projectId: JOB, periodEnd: '2026-12-10' });
+  assert.equal(atEnd.supplyDeducted, 500);
 });
 
 test('S5-T6 as-of ignores a later key, keeps a same-day key, and the period is a difference', () => {
@@ -593,6 +623,16 @@ test('S5-T8-figureAmount-unbounded the supply figure is its own branch', () => {
   assert.equal(labor(Ledger), labor(onLedger));
 });
 
+test('S5-T8-figureAmount-bounded a nonzero day-before deduction is subtracted', () => {
+  const docs = laborDocs(5000, 10, '2026-11-30');
+  const supply = { agreements: [agreement()], moves: [supplyMove({ txnDate: '2026-11-30' })], purchases: [purchase()] };
+  const filter = { partyId: PARTY, projectId: JOB, supply };
+  const prior = MS.balancesWithSupply(docs, supply, { partyId: PARTY, projectId: JOB, periodEnd: '2026-11-30' });
+  assert.equal(prior.supplyDeducted, 1000);
+  const amount = withLedger(onLedger, () => Statement.figureAmount(docs, filter, 'supplyDeducted', true, '2026-12-01', '2026-12-31'));
+  assert.equal(amount, 0);
+});
+
 test('S5-T8-figureAmount-bounded the period supply is the as-of difference', () => {
   const { docs, supply, filter } = unitCase(5000);
   const call = () => Statement.figureAmount(
@@ -705,6 +745,45 @@ test('S5-T8-view-statementFor passes supply only while the flag is on', () => {
   assert.ok(line);
   assert.equal(line.amount, 1000);
   assert.equal(off.closing - on.closing, 1000);
+});
+
+test('S5-T8-view-projectFold custom range attaches supply on the fallback card', () => {
+  seedSupply(5000, 10);
+  View.writeAccountScope({ scope: 'all', projectId: '', periodKind: 'month', anchorDate: DAY });
+  const orig = Accounts.statementLines;
+  /** @type {any[]} */
+  const calls = [];
+  Accounts.statementLines = (docs, filter) => {
+    calls.push(filter);
+    return orig(docs, filter);
+  };
+  const prev = g.AccountStatement;
+  g.AccountStatement = undefined;
+  const model = View.modelFor(g.me());
+  const savedTab = model.screen.tab;
+  /** @type {string} */
+  let html = '';
+  try {
+    withLedger(onLedger, () => {
+      View.onClick(/** @type {any} */ ({ id: '', disabled: false, dataset: { acperiod: 'custom' } }));
+      View.onInput(/** @type {any} */ ({ id: 'statement-from', value: '2026-12-01' }));
+      View.onInput(/** @type {any} */ ({ id: 'statement-to', value: '2026-12-31' }));
+      model.screen.tab = 'statement';
+      html = View.accountHtml(model, PARTY);
+    });
+  } finally {
+    Accounts.statementLines = orig;
+    g.AccountStatement = prev;
+    model.screen.tab = savedTab;
+    View.onClick(/** @type {any} */ ({ id: '', disabled: false, dataset: { acperiod: 'month' } }));
+  }
+  const first = calls[0];
+  assert.ok(first);
+  assert.equal(first.periodStart, '2026-12-01');
+  assert.equal(first.periodEnd, '2026-12-31');
+  assert.ok(first.supply);
+  assert.equal(first.supply.moves.length, 1);
+  assert.equal(html.includes('4,000'), true);
 });
 
 test('S5-T8-view-projectFold and S5-T8-view-customStatement attach supply at the fallback', () => {

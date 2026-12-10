@@ -2,6 +2,7 @@
 // Flag-on cases swap Ledger through require.cache and tests/helpers/ledger-supply-on.js.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
 const supplyLedger = require('./helpers/ledger-supply-on');
@@ -399,6 +400,26 @@ testSeq('S4-T3 agreementReversalDoc copies materials when the stored row has it'
       }
     });
   }
+});
+
+testSeq('S4-T4-pin mainScreens baseline ref is the pinned SHA', () => {
+  try {
+    const kind = execFileSync('git', ['cat-file', '-t', S3B_SHA], { encoding: 'utf8' }).trim();
+    if (kind !== 'commit') throw new Error('S5-F5 missing commit object ' + S3B_SHA);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (message.startsWith('S5-F5')) throw error;
+    throw new Error('S5-F5 missing commit object ' + S3B_SHA);
+  }
+  const src = fs.readFileSync(__filename, 'utf8');
+  const start = src.indexOf('function pinnedShow');
+  const end = src.indexOf('const LEDGER_ID');
+  const fn = src.slice(start, end);
+  assert.equal(fn.includes("S3B_SHA + ':' + spec"), true);
+  assert.equal(fn.includes('origin/main'), false);
+  assert.equal(fn.includes('HEAD'), false);
+  const shown = pinnedShow('public/accounts-view.js');
+  assert.equal(shown.includes('function '), true);
 });
 
 testSeq('S4-T4 flag on card shows the type word after the project line', () => {
