@@ -39,6 +39,7 @@ const MUSTAKHLAS_OFF = { approvedLabor: true, deductions: true, advancesPaid: tr
 const SUPPLY_LINE = { key: 'supplyDeducted', label: '', amount: 0, sign: -1, entersClosing: true };
 const FOR_HIM = 'مستحق له';
 const FOR_US = 'مستحق عليه';
+const PROJECT_ROW = '<span>المشروع</span>';
 
 /** @type {any} */
 const g = globalThis;
@@ -979,6 +980,90 @@ test('S5-X2 rendered cards gain no element, text or class when supply rows exist
   assert.equal(skeleton(crossed.overview), skeleton(above.overview));
   assert.equal(above.overview.includes(FOR_HIM), true);
   assert.equal(crossed.overview.includes(FOR_US), true);
+});
+
+/**
+ * A booked card whose only non-zero figure is the supply line.
+ * Opening, closing and the labor line stay at 0 so the line-content test
+ * can see the skip. The one correction is a late supply row.
+ * @returns {BookedStatement}
+ */
+function supplyOnlyCard() {
+  return {
+    periodStart: '2026-12-01',
+    periodEnd: '2026-12-31',
+    opening: 0,
+    closing: 0,
+    issuedAt: null,
+    queuedIds: [],
+    pendingIds: [],
+    unreviewedCashIds: [],
+    overLimitIds: [],
+    orphanDrawIds: [],
+    lines: [
+      { key: 'opening', label: 'open', amount: 0, sign: 1, entersClosing: true },
+      { key: 'approvedLabor', label: 'labor', amount: 0, sign: 1, entersClosing: true },
+      { key: 'supplyDeducted', label: '', amount: 1000, sign: -1, entersClosing: true },
+      { key: 'closing', label: 'close', amount: 0, sign: 1, entersClosing: false },
+    ],
+    corrections: [{
+      key: 'supplyDeducted',
+      label: '',
+      part: 'late',
+      kind: 'window',
+      amount: 1000,
+      effect: -1,
+      source: { periodStart: '2026-12-01', periodEnd: '2026-12-31' },
+    }],
+  };
+}
+
+test('S5-X2b every renderer that skips a supply line emits none', () => {
+  seedSupply(5000, 10);
+  const savedPeriod = Statement.periodStatement;
+  const model = View.modelFor(g.me());
+  const savedTab = model.screen.tab;
+  try {
+    withLedger(onLedger, () => {
+      View.writeAccountScope({ scope: 'project', projectId: JOB, periodKind: 'month', anchorDate: DAY });
+      model.screen.tab = 'statement';
+      Statement.periodStatement = () => null;
+      const html = View.accountHtml(model, PARTY);
+      const lines = View.statementFor(g.me(), PARTY).lines;
+      const supply = lines.filter(line => line.key === Accounts.SUPPLY_LINE_KEY);
+      const kept = lines.filter(line => line.key !== Accounts.SUPPLY_LINE_KEY);
+      assert.equal(supply.length, 1);
+      assert.notEqual(supply[0].amount, 0);
+      assert.equal(html.split('<div class="kv"').length - 1, kept.length + 2);
+      assert.equal(html.includes('<span></span>'), false);
+
+      const stub = supplyOnlyCard();
+      const card = Statement.statementCardHtml(stub);
+      const cardKept = stub.lines.filter(line => line.key !== Accounts.SUPPLY_LINE_KEY);
+      assert.equal(card.split('<div class="kv"').length - 1, cardKept.length);
+      assert.equal(card.includes('<span></span>'), false);
+      assert.equal(stub.corrections.filter(row => row.key === Accounts.SUPPLY_LINE_KEY && row.effect !== 0).length, 1);
+      assert.equal(card.split('data-correction="1"').length - 1, 0);
+      const must = Statement.mustakhlasHtml(stub);
+      assert.equal(must.split('data-correction="1"').length - 1, 0);
+
+      store.projects = [
+        { id: JOB, name: 'School', status: 'active' },
+        { id: 'job-2', name: 'Yard', status: 'active' },
+      ];
+      store.agreements = [agreement(), agreement({ id: 'ag-2', projectId: 'job-2' })];
+      View.writeAccountScope({ scope: 'all', projectId: '', periodKind: 'month', anchorDate: DAY });
+      Statement.periodStatement = () => stub;
+      const folded = View.accountHtml(View.modelFor(g.me()), PARTY);
+      assert.equal(folded.includes('data-acproj="' + JOB + '"'), true);
+      assert.equal(folded.includes('data-acproj="job-2"'), true);
+      assert.equal(folded.split(PROJECT_ROW).length - 1, 1);
+    });
+  } finally {
+    Statement.periodStatement = savedPeriod;
+    model.screen.tab = savedTab;
+    View.writeAccountScope({ scope: 'project', projectId: JOB, periodKind: 'month', anchorDate: DAY });
+  }
 });
 
 test('S5-X3 supply rows change the statement and the balance', () => {
