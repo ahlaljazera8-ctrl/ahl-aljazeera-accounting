@@ -610,6 +610,192 @@
     };
   }
 
+  /**
+   * @param {readonly AgreementRow[] | null | undefined} agreements
+   * @returns {Set<string>}
+   */
+  function reversedAgreementIds(agreements) {
+    const ids = new Set();
+    const list = Array.isArray(agreements) ? agreements : [];
+    for (const row of list) {
+      if (!row) continue;
+      if (typeof row.id === 'string' && row.id.startsWith('rev_')) ids.add(row.id.slice(4));
+      if (typeof row.reversesId === 'string' && row.reversesId) ids.add(row.reversesId);
+    }
+    return ids;
+  }
+
+  /**
+   * @param {AgreementRow | null | undefined} row
+   * @param {Set<string>} reversed
+   * @param {BalanceFilter | null | undefined} filter
+   */
+  function deductsSupply(row, reversed, filter) {
+    if (!row || typeof row.id !== 'string' || !row.id) return false;
+    if (row.id.startsWith('rev_')) return false;
+    if (reversed.has(row.id)) return false;
+    if (filter && filter.partyId && row.partyId !== filter.partyId) return false;
+    if (filter && filter.projectId && row.projectId !== filter.projectId) return false;
+    const errors = filter && filter.syncErrors;
+    if (errors && Object.hasOwn(errors, row.id)) return false;
+    return row.method === 'unit' && row.materials === 'withMaterials';
+  }
+
+  /**
+   * @param {readonly LedgerEntry[] | null | undefined} purchases
+   * @returns {Record<string, { A0: number, N0: number }>}
+   */
+  function basisOfPurchases(purchases) {
+    /** @type {Record<string, { A0: number, N0: number }>} */
+    const out = {};
+    const list = Array.isArray(purchases) ? purchases : [];
+    for (const purchase of list) {
+      if (!purchase || typeof purchase.id !== 'string') continue;
+      const basis = purchaseBasis(purchase);
+      if (basis.errors.length) continue;
+      out[purchase.id] = { A0: basis.A0, N0: basis.N0 };
+    }
+    return out;
+  }
+
+  /**
+   * @param {AgreementRow} agreement
+   * @param {readonly MaterialMove[] | null | undefined} moves
+   * @param {string[]} errors
+   * @returns {MaterialMove[]}
+   */
+  function countedMoves(agreement, moves, errors) {
+    /** @type {MaterialMove[]} */
+    const kept = [];
+    const list = Array.isArray(moves) ? moves : [];
+    for (const row of list) {
+      if (!row || row.agreementId !== agreement.id) continue;
+      if (row.unit !== agreement.unitName) continue;
+      if (row.deduct === true) kept.push(row);
+      else if (typeof row.id === 'string') errors.push(row.id);
+    }
+    return kept;
+  }
+
+  /**
+   * @param {readonly FoldDoc[] | null | undefined} docs
+   * @param {SupplyInputs | null | undefined} supply
+   * @param {BalanceFilter} [filter]
+   * @returns {BalanceWithSupply}
+   */
+  function balancesWithSupply(docs, supply, filter) {
+    const Accounts = accountsAtCall();
+    if (!Accounts || typeof Accounts.balances !== 'function' || typeof Accounts.rowIndex !== 'function') {
+      throw new Error('MaterialSupply.balancesWithSupply needs Accounts');
+    }
+    const list = docs || [];
+    const base = Accounts.balances(list, filter);
+    const agreements = supply && Array.isArray(supply.agreements) ? supply.agreements : [];
+    const moves = supply && Array.isArray(supply.moves) ? supply.moves : [];
+    const purchases = supply && Array.isArray(supply.purchases) ? supply.purchases : [];
+    const reversed = reversedAgreementIds(agreements);
+    const basisOf = basisOfPurchases(purchases);
+    const index = Accounts.rowIndex(list, filter && filter.syncErrors);
+    const asOf = filter && typeof filter.periodEnd === 'string' ? filter.periodEnd : undefined;
+    const syncErrors = filter && filter.syncErrors;
+    let supplyDeducted = 0;
+    let supplied = 0;
+    let returned = 0;
+    let executed = 0;
+    let atContractor = 0;
+    let sawContractor = false;
+    let atContractorValue = 0;
+    let referenceF = 0;
+    let referenceNull = false;
+    let roundingDiff = 0;
+    let roundingNull = false;
+    let excessQty = 0;
+    let hasPending = false;
+    let qualified = 0;
+    /** @type {string[]} */
+    const supplyErrors = [];
+    for (const agreement of agreements) {
+      if (!deductsSupply(agreement, reversed, filter)) continue;
+      qualified += 1;
+      const rows = countedMoves(agreement, moves, supplyErrors);
+      const executedNow = executedQty(list, index, agreement, asOf);
+      const position = supplyPosition({
+        moves: rows,
+        agreement,
+        unit: agreement.unitName,
+        executed: executedNow,
+        basisOf,
+        asOf,
+        syncErrors,
+      });
+      supplyDeducted += position.consumedValue;
+      supplied += position.supplied;
+      returned += position.returned;
+      executed += position.executed;
+      if (typeof position.atContractor === 'number') {
+        atContractor += position.atContractor;
+        sawContractor = true;
+      }
+      atContractorValue += position.atContractorValue;
+      if (position.referenceF == null) referenceNull = true;
+      else referenceF += position.referenceF;
+      if (position.roundingDiff == null) roundingNull = true;
+      else roundingDiff += position.roundingDiff;
+      excessQty += position.excessQty;
+      if (position.hasPending) hasPending = true;
+    }
+    const net =
+      base.approvedLabor - base.advancesPaid - base.payments + base.cashReturned + base.refunds - base.deductions - supplyDeducted;
+    const payableGross = base.approvedLabor - base.payments + base.refunds - base.deductions - base.settlements - supplyDeducted;
+    return {
+      net,
+      payableGross,
+      payable: payableGross > 0 ? payableGross : 0,
+      recoverable: payableGross < 0 ? -payableGross : 0,
+      openAdvances: base.openAdvances,
+      netAdvances: base.netAdvances,
+      approvedLabor: base.approvedLabor,
+      payments: base.payments,
+      refunds: base.refunds,
+      advancesPaid: base.advancesPaid,
+      cashReturned: base.cashReturned,
+      deductions: base.deductions,
+      settlements: base.settlements,
+      overLimitIds: base.overLimitIds,
+      unreviewedCashIds: base.unreviewedCashIds,
+      pendingIds: base.pendingIds,
+      supplyDeducted,
+      supplied,
+      returned,
+      executed,
+      atContractor: qualified > 0 && sawContractor ? atContractor : null,
+      atContractorValue,
+      referenceF: qualified > 0 && !referenceNull ? referenceF : null,
+      roundingDiff: qualified > 0 && !roundingNull ? roundingDiff : null,
+      excessQty,
+      hasPending,
+      supplyErrors,
+    };
+  }
+
+  /**
+   * @param {string} projectId
+   * @param {readonly FoldDoc[] | null | undefined} txns
+   * @param {SupplyInputs | null | undefined} supply
+   * @param {Readonly<Record<string, unknown>> | null | undefined} errors
+   * @param {string | null} start
+   * @returns {number}
+   */
+  function projectDueWithSupply(projectId, txns, supply, errors, start) {
+    const Accounts = accountsAtCall();
+    if (!Accounts || typeof Accounts.projectDue !== 'function') {
+      throw new Error('MaterialSupply.projectDueWithSupply needs Accounts');
+    }
+    if (typeof start !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(start)) return 0;
+    const due = Accounts.projectDue(projectId, txns, errors, start);
+    return due - balancesWithSupply(txns, supply, { projectId, syncErrors: errors || null }).supplyDeducted;
+  }
+
   return {
     ROUND_LINE,
     MAX_AMOUNT,
@@ -625,5 +811,7 @@
     consumption,
     supplyPosition,
     attributeReturn,
+    balancesWithSupply,
+    projectDueWithSupply,
   };
 });

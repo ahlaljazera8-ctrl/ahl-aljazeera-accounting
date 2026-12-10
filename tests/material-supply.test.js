@@ -548,7 +548,9 @@ test('U3b loading the module needs no Accounts and only executedQty throws witho
 
 test('U5 U6 the mockup figures are module facts and supplyDeducted is absent', () => {
   const src = fs.readFileSync(path.join(ROOT, 'public/material-supply.js'), 'utf8');
-  assert.equal(src.includes('supplyDeducted'), false);
+  const wrapperAt = src.indexOf('function balancesWithSupply');
+  assert.ok(wrapperAt > 0);
+  assert.equal(src.slice(0, wrapperAt).includes('supplyDeducted'), false);
   const basis = { buy: { A0: 2400000, N0: 16000 } };
   const supply = move({
     id: 'u6',
@@ -1464,7 +1466,7 @@ test('every function leaves a frozen input untouched and bad numbers do not thro
 });
 
 // the slice that adds the script tag must edit this guard in the same change
-test('CS1 material-supply is named only in the module and sw.js', () => {
+test('CS1 material-supply is named only in the module, sw.js and the S5 callers', () => {
   const needle = /material-supply|MaterialSupply/;
   const dir = path.join(ROOT, 'public');
   const names = fs.readdirSync(dir).filter(name => fs.statSync(path.join(dir, name)).isFile());
@@ -1474,9 +1476,20 @@ test('CS1 material-supply is named only in the module and sw.js', () => {
     if (needle.test(text)) hits.push(name);
   }
   hits.sort();
-  assert.deepEqual(hits, ['material-supply.js', 'sw.js']);
+  assert.deepEqual(hits, [
+    'accounts-correct.js',
+    'accounts-payment.js',
+    'accounts-statement.js',
+    'accounts-view.js',
+    'accounts.js',
+    'index.html',
+    'material-supply.js',
+    'render.js',
+    'sw.js',
+  ]);
   const index = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
-  assert.equal(needle.test(index), false);
+  const tags = index.match(/<script src="material-supply\.js"><\/script>/g) || [];
+  assert.equal(tags.length, 1);
   const sw = fs.readFileSync(path.join(dir, 'sw.js'), 'utf8');
   assert.equal(sw.split("'./material-supply.js'").length - 1, 1);
   assert.equal(sw.split("'/material-supply.js'").length - 1, 1);

@@ -1331,7 +1331,14 @@ interface AccountCorrectApi {
 }
 
 type BookedFigure =
-  'approvedLabor' | 'payments' | 'refunds' | 'advancesPaid' | 'cashReturned' | 'deductions' | 'settlements';
+  | 'approvedLabor'
+  | 'payments'
+  | 'refunds'
+  | 'advancesPaid'
+  | 'cashReturned'
+  | 'deductions'
+  | 'settlements'
+  | 'supplyDeducted';
 interface CorrectionRow {
   key: BookedFigure;
   label: string;
@@ -1361,6 +1368,7 @@ interface Mustakhlas {
   advancesNet: number;
   corrections: readonly CorrectionRow[];
   net: number;
+  supplyDeducted?: number;
 }
 interface ContractorTotals {
   cost: number;
@@ -1539,6 +1547,22 @@ interface StatementApprovalInput {
   createdBy: string;
 }
 interface AccountStatementApi extends AccountModule {
+  readonly FIGURES: readonly BookedFigure[];
+  readonly LINE_KEY: Readonly<Record<string, string>>;
+  readonly MUSTAKHLAS_KEY: Readonly<Record<string, boolean>>;
+  figureAmount(
+    docs: readonly FoldDoc[],
+    filter: {
+      partyId: string;
+      projectId?: string;
+      syncErrors?: Readonly<Record<string, unknown>> | null;
+      supply?: SupplyInputs;
+    },
+    figure: string,
+    bounded: boolean,
+    start: string,
+    end: string,
+  ): number;
   bookDay(doc: FoldDoc, ctx: BookContext): string;
   bookedBy(docs: readonly FoldDoc[], day: string, ctx: BookContext): FoldDoc[];
   periodStatement(input: PeriodStatementInput): BookedStatement | null;
@@ -1786,12 +1810,43 @@ interface FoldDoc {
   createdAtServer?: number | null;
 }
 
+interface AgreementRow {
+  id: string;
+  partyId?: string;
+  projectId?: string;
+  method?: string;
+  materials?: 'laborOnly' | 'withMaterials';
+  unitName?: string;
+  reversesId?: string;
+}
+
+interface SupplyInputs {
+  agreements: readonly AgreementRow[];
+  moves: readonly MaterialMove[];
+  purchases: readonly LedgerEntry[];
+}
+
+interface BalanceWithSupply extends Balance {
+  supplyDeducted: number;
+  supplied: number;
+  returned: number;
+  executed: number;
+  atContractor: number | null;
+  atContractorValue: number;
+  referenceF: number | null;
+  roundingDiff: number | null;
+  excessQty: number;
+  hasPending: boolean;
+  supplyErrors: readonly string[];
+}
+
 interface BalanceFilter {
   partyId?: string;
   projectId?: string;
   currency?: 'IQD';
   periodEnd?: string;
   syncErrors?: Readonly<Record<string, unknown>> | null;
+  supply?: SupplyInputs;
 }
 
 interface Balance {
@@ -1847,6 +1902,7 @@ interface MaterialMove {
   createdAtServer?: number | null;
   createdAtDevice?: number;
   reversesId?: string;
+  deduct?: boolean;
 }
 
 interface SupplyLot {
@@ -1973,6 +2029,18 @@ interface MaterialSupplyApi {
   ): SupplyConsumption;
   supplyPosition(input: SupplyPositionInput | null | undefined): SupplyPosition;
   attributeReturn(input: ReturnInput | null | undefined): ReturnPlacement;
+  balancesWithSupply(
+    docs: readonly FoldDoc[] | null | undefined,
+    supply: SupplyInputs | null | undefined,
+    filter?: BalanceFilter,
+  ): BalanceWithSupply;
+  projectDueWithSupply(
+    projectId: string,
+    txns: readonly FoldDoc[] | null | undefined,
+    supply: SupplyInputs | null | undefined,
+    errors: Readonly<Record<string, unknown>> | null | undefined,
+    start: string | null,
+  ): number;
 }
 
 interface AccountsApi {
@@ -2032,6 +2100,14 @@ interface AccountsApi {
   rowIndex(docs: readonly FoldDoc[], syncErrors?: Readonly<Record<string, unknown>> | null): RowIndex;
   rowLive(row: FoldDoc | null | undefined, index: RowIndex): boolean;
   rowCounts(row: FoldDoc | null | undefined, index: RowIndex): boolean;
+  readonly SUPPLY_LINE_KEY: 'supplyDeducted';
+  readonly FIGURES: readonly {
+    key: string;
+    label: string;
+    sign: number;
+    entersClosing: boolean;
+    source: string;
+  }[];
   balances(docs: readonly FoldDoc[], filter?: BalanceFilter): Balance;
   statementLines(
     docs: readonly FoldDoc[],

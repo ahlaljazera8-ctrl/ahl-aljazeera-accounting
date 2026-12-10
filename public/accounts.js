@@ -502,8 +502,14 @@
    *   currency?: 'IQD',
    *   periodEnd?: string,
    *   periodStart?: string,
-   *   syncErrors?: Readonly<Record<string, unknown>> | null
+   *   syncErrors?: Readonly<Record<string, unknown>> | null,
+   *   supply?: SupplyBag
    * }} BalanceFilter
+   * @typedef {{
+   *   agreements: readonly object[],
+   *   moves: readonly object[],
+   *   purchases: readonly object[]
+   * }} SupplyBag
    * @typedef {{
    *   net: number,
    *   payableGross: number,
@@ -545,6 +551,42 @@
     { key: 'closing', label: 'رصيد آخر المدة', sign: 0, entersClosing: false, source: 'closing' },
     { key: 'openAdvances', label: 'سلف قائمة عليه', sign: 0, entersClosing: false, source: 'openAdvances' },
   ];
+  const SUPPLY_LINE_KEY = /** @type {'supplyDeducted'} */ ('supplyDeducted');
+
+  // Read at call time. This file's strict project does not follow a require of ledger.js.
+  function supplyOn() {
+    const bag = /** @type {{ Ledger?: { SUPPLY_ON?: boolean } }} */ (globalThis);
+    return !!(bag.Ledger && bag.Ledger.SUPPLY_ON === true);
+  }
+
+  /**
+   * @returns {{ balancesWithSupply?: (docs: readonly FoldDoc[], supply: SupplyBag, filter: BalanceFilter) => Balance & { supplyDeducted: number } } | undefined}
+   */
+  function materialSupplyAtCall() {
+    const bag = /** @type {{ MaterialSupply?: { balancesWithSupply?: (docs: readonly FoldDoc[], supply: SupplyBag, filter: BalanceFilter) => Balance & { supplyDeducted: number } } }} */ (globalThis);
+    return bag.MaterialSupply;
+  }
+
+  /**
+   * @returns {readonly { key: string, label: string, sign: number, entersClosing: boolean, source: string }[]}
+   */
+  function figuresNow() {
+    if (!supplyOn()) return FIGURES;
+    const out = FIGURES.slice();
+    out.splice(2, 0, { key: SUPPLY_LINE_KEY, label: '', sign: -1, entersClosing: true, source: SUPPLY_LINE_KEY });
+    return out;
+  }
+
+  /**
+   * @param {string} day
+   */
+  function dayBefore(day) {
+    if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return '';
+    const year = Number(day.slice(0, 4));
+    const month = Number(day.slice(5, 7));
+    const date = Number(day.slice(8, 10));
+    return isoDay(Date.UTC(year, month - 1, date - 1));
+  }
 
   /**
    * @param {Record<string, string[]>} map
@@ -908,9 +950,10 @@
    * @param {Balance} period
    * @param {number} closing
    * @param {number} openAdvances
+   * @param {number} [supplyAmount]
    * @returns {StatementLine[]}
    */
-  function figureLines(opening, period, closing, openAdvances) {
+  function figureLines(opening, period, closing, openAdvances, supplyAmount) {
     /** @type {Record<string, number>} */
     const amounts = {
       opening,
@@ -924,14 +967,34 @@
       settlements: period.settlements,
       closing,
       openAdvances,
+      supplyDeducted: typeof supplyAmount === 'number' ? supplyAmount : 0,
     };
-    return FIGURES.map((figure) => ({
+    return figuresNow().map((figure) => ({
       key: figure.key,
       label: figure.label,
       amount: amounts[figure.source],
       sign: figure.sign,
       entersClosing: figure.entersClosing,
     }));
+  }
+
+  /**
+   * @param {readonly FoldDoc[]} docs
+   * @param {BalanceFilter | undefined} filter
+   * @param {string | undefined} asOf
+   * @returns {(Balance & { supplyDeducted: number }) | null}
+   */
+  function wrappedBalance(docs, filter, asOf) {
+    if (!supplyOn() || !filter || !filter.supply) return null;
+    const ms = materialSupplyAtCall();
+    if (!ms || typeof ms.balancesWithSupply !== 'function') return null;
+    return ms.balancesWithSupply(docs, filter.supply, {
+      partyId: filter.partyId,
+      projectId: filter.projectId,
+      currency: filter.currency,
+      syncErrors: filter.syncErrors,
+      periodEnd: asOf,
+    });
   }
 
   /**
@@ -948,19 +1011,37 @@
     const index = rowIndex(docs, filter && filter.syncErrors);
     const closingFold = fold(index, filter, 'through');
     if (!start && !end) {
+      const wrapped = wrappedBalance(docs, filter, end);
+      const net = wrapped ? wrapped.net : closingFold.net;
+      const supplyAmount = wrapped ? wrapped.supplyDeducted : 0;
       return {
-        lines: figureLines(0, closingFold, closingFold.net, closingFold.openAdvances),
+        lines: figureLines(0, closingFold, net, closingFold.openAdvances, supplyAmount),
         opening: 0,
-        closing: closingFold.net,
+        closing: net,
+        pendingIds: closingFold.pendingIds,
+        unreviewedCashIds: closingFold.unreviewedCashIds,
+        overLimitIds: closingFold.overLimitIds,
+      };
+    }
+    const period = fold(index, filter, 'inside');
+    const endWrap = wrappedBalance(docs, filter, end);
+    const prior = dayBefore(/** @type {string} */ (start));
+    const startWrap = prior ? wrappedBalance(docs, filter, prior) : null;
+    if (endWrap && startWrap) {
+      const opening = startWrap.net;
+      const supplyAmount = endWrap.supplyDeducted - startWrap.supplyDeducted;
+      return {
+        lines: figureLines(opening, period, endWrap.net, closingFold.openAdvances, supplyAmount),
+        opening,
+        closing: endWrap.net,
         pendingIds: closingFold.pendingIds,
         unreviewedCashIds: closingFold.unreviewedCashIds,
         overLimitIds: closingFold.overLimitIds,
       };
     }
     const opening = fold(index, filter, 'before').net;
-    const period = fold(index, filter, 'inside');
     return {
-      lines: figureLines(opening, period, closingFold.net, closingFold.openAdvances),
+      lines: figureLines(opening, period, closingFold.net, closingFold.openAdvances, 0),
       opening,
       closing: closingFold.net,
       pendingIds: closingFold.pendingIds,
@@ -1173,5 +1254,9 @@
     balances,
     statementLines,
     periodBounds,
+    SUPPLY_LINE_KEY,
+    get FIGURES() {
+      return figuresNow();
+    },
   };
 });

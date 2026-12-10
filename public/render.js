@@ -701,6 +701,28 @@ function ownerSpent(projectId, entries) {
   const txns = get(K.accountTxns, []);
   return Accounts.projectCost(projectId, legacy, txns, errs, Accounts.CONTRACTOR_COST_START);
 }
+function supplyOn() {
+  return !!(window.Ledger && window.Ledger.SUPPLY_ON === true);
+}
+
+/**
+ * @returns {SupplyInputs}
+ */
+function supplyInputs() {
+  const agreements = /** @type {AgreementRow[]} */ (get(K.agreements, []) || []);
+  const moves = /** @type {MaterialMove[]} */ (get(K.materialMoves, []) || []);
+  /** @type {LedgerEntry[]} */
+  const purchases = [];
+  for (const row of /** @type {LedgerEntry[]} */ (get(K.entries, []) || [])) {
+    if (row && row.entryType === 'materials') purchases.push(row);
+  }
+  return {
+    agreements: Array.isArray(agreements) ? agreements : [],
+    moves: Array.isArray(moves) ? moves : [],
+    purchases,
+  };
+}
+
 /**
  * Owner amount still owed to contractors for one project. Same reads as ownerSpent.
  * Returns 0 when projectDue is missing.
@@ -711,6 +733,10 @@ function ownerDue(projectId) {
   if (!window.Accounts || typeof Accounts.projectDue !== 'function') return 0;
   const errs = get(K.syncErrors, {}) || {};
   const txns = get(K.accountTxns, []);
+  const ms = window.MaterialSupply;
+  if (supplyOn() && ms && typeof ms.projectDueWithSupply === 'function') {
+    return ms.projectDueWithSupply(projectId, txns, supplyInputs(), errs, Accounts.CONTRACTOR_COST_START);
+  }
   return Accounts.projectDue(projectId, txns, errs, Accounts.CONTRACTOR_COST_START);
 }
 /**
@@ -1331,7 +1357,9 @@ function projectDeleteBlock(id) {
       get(K.accountTxns, []),
       get(K.parties, []),
       get(K.syncErrors, {}) || {},
-      window.Accounts && Accounts.balances,
+      supplyOn() && window.MaterialSupply && typeof window.MaterialSupply.balancesWithSupply === 'function'
+        ? (docs, filter) => window.MaterialSupply.balancesWithSupply(docs, supplyInputs(), filter)
+        : window.Accounts && Accounts.balances,
     )
   );
 }

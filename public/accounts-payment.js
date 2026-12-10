@@ -328,16 +328,47 @@
       });
   }
 
+  // Read at call time so a vm-patched ledger in require.cache is the one that counts.
+  function supplyOn() {
+    if (typeof module === 'object' && module.exports) return require('./ledger.js').SUPPLY_ON === true;
+    return typeof Ledger !== 'undefined' && Ledger.SUPPLY_ON === true;
+  }
+
+  /**
+   * @returns {SupplyInputs}
+   */
+  function supplyInputs() {
+    const agreements = /** @type {AgreementRow[]} */ (/** @type {unknown} */ (rows(K.agreements)));
+    const moves = /** @type {MaterialMove[]} */ (/** @type {unknown} */ (rows(K.materialMoves)));
+    /** @type {LedgerEntry[]} */
+    const purchases = [];
+    for (const row of rows(K.entries)) {
+      if (row && row.entryType === 'materials') purchases.push(/** @type {LedgerEntry} */ (/** @type {unknown} */ (row)));
+    }
+    return { agreements, moves, purchases };
+  }
+
   /**
    * @param {string} partyId
    * @param {string} projectId
    */
   function approvedUnpaid(partyId, projectId) {
-    const net = Accounts.balances(/** @type {FoldDoc[]} */ (/** @type {unknown} */ (rows(K.accountTxns))), {
-      partyId,
-      projectId,
-      syncErrors: syncErrors(),
-    }).net;
+    const docs = /** @type {FoldDoc[]} */ (/** @type {unknown} */ (rows(K.accountTxns)));
+    const filter = { partyId, projectId, syncErrors: syncErrors() };
+    if (!supplyOn()) return positiveNet(Accounts.balances(docs, filter).net);
+    const ms = typeof module === 'object' && module.exports
+      ? require('./material-supply.js')
+      : (/** @type {Window} */ (/** @type {unknown} */ (globalThis))).MaterialSupply;
+    const net = ms && typeof ms.balancesWithSupply === 'function'
+      ? ms.balancesWithSupply(docs, supplyInputs(), filter).net
+      : Accounts.balances(docs, filter).net;
+    return positiveNet(net);
+  }
+
+  /**
+   * @param {number} net
+   */
+  function positiveNet(net) {
     return net > 0 ? net : 0;
   }
 
