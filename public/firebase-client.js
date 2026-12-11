@@ -1233,34 +1233,34 @@ function flushRemote(opts) {
 }
 /**
  * Replace one return unit in the local store and the outbox, and note a placement change.
-   * @param {readonly SyncDoc[] | null | undefined} rows
-   * @param {readonly string[] | null | undefined} droppedIds
-   * @param {{ placementChanged?: boolean, unitId?: string } | null | undefined} meta
-   */
-  function persistMoveUnit(rows, droppedIds, meta) {
-    /** @type {Set<string>} */
-    const drop = new Set(droppedIds || []);
-    /** @type {Map<string, SyncDoc>} */
-    const map = new Map();
-    (get(K.materialMoves, []) || []).forEach(/** @param {SyncDoc} row */ row => {
-      if (row && row.id && !drop.has(row.id)) map.set(row.id, row);
-    });
-    (rows || []).forEach(row => { if (row && row.id && !drop.has(row.id)) map.set(row.id, row); });
-    set(K.materialMoves, Array.from(map.values()));
-    /** @type {string[]} */
-    let out = (get(K.outbox, []) || []).filter(/** @param {string} id */ id => !drop.has(id));
-    /** @type {Set<string>} */
-    const have = new Set(out);
-    (rows || []).forEach(row => {
-      if (row && row.id && !have.has(row.id)) { out.push(row.id); have.add(row.id); }
-    });
-    set(K.outbox, out);
-    if (meta && meta.placementChanged && meta.unitId) {
-      const side = Object.assign({}, get('placementChanged', {}) || {});
-      side[meta.unitId] = true;
-      set('placementChanged', side);
-    }
+ * @param {readonly SyncDoc[] | null | undefined} rows
+ * @param {readonly string[] | null | undefined} droppedIds
+ * @param {{ placementChanged?: boolean, unitId?: string } | null | undefined} meta
+ */
+function persistMoveUnit(rows, droppedIds, meta) {
+  /** @type {Set<string>} */
+  const drop = new Set(droppedIds || []);
+  /** @type {Map<string, SyncDoc>} */
+  const map = new Map();
+  (get(K.materialMoves, []) || []).forEach(/** @param {SyncDoc} row */ row => {
+    if (row && row.id && !drop.has(row.id)) map.set(row.id, row);
+  });
+  (rows || []).forEach(row => { if (row && row.id && !drop.has(row.id)) map.set(row.id, row); });
+  set(K.materialMoves, Array.from(map.values()));
+  /** @type {string[]} */
+  let out = (get(K.outbox, []) || []).filter(/** @param {string} id */ id => !drop.has(id));
+  /** @type {Set<string>} */
+  const have = new Set(out);
+  (rows || []).forEach(row => {
+    if (row && row.id && !have.has(row.id)) { out.push(row.id); have.add(row.id); }
+  });
+  set(K.outbox, out);
+  if (meta && meta.placementChanged && meta.unitId) {
+    const side = Object.assign({}, get('placementChanged', {}) || {});
+    side[meta.unitId] = true;
+    set('placementChanged', side);
   }
+}
 
   /**
    * Keep the outbox consistent with a unit the flush already persisted.
@@ -1278,6 +1278,7 @@ function flushRemote(opts) {
   }
 
   /**
+   * Adopted account rows and both loser maps land before either applyFlush.
    * @param {{ adopted?: { id: string, remote: SyncDoc }[], parked?: string[], slotLosers?: { key: string, doc: SyncDoc }[], linkRefusals?: { localId: string, doc: SyncDoc }[] } | null | undefined} result
    */
   function commitAccountFlush(result) {

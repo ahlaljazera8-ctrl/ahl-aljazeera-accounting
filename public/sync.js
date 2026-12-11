@@ -1511,9 +1511,10 @@
      * One return unit, before the per-document pointer block.
      * @param {string} id
      * @param {SyncDoc} local
+     * @param {number} index
      * @returns {Promise<boolean | 'auth'>}
      */
-    async function flushMoveGroup(id, local) {
+    async function flushMoveGroup(id, local, index) {
       const unit = moveGroupOf(local);
       if (id) seen.add(id);
       if (!unit) return false;
@@ -1545,6 +1546,30 @@
             return true;
           }
         }
+      }
+      const at = typeof index === 'number' ? index : ids.indexOf(id);
+      /** @type {string[]} */
+      const pointers = [];
+      members.forEach(row => {
+        ['agreementId', 'purchaseId'].forEach(key => {
+          const value = /** @type {Record<string, unknown>} */ (row)[key];
+          if (typeof value !== 'string' || !value || value.indexOf('rev_') === 0) return;
+          if (pointers.indexOf(value) === -1) pointers.push(value);
+        });
+      });
+      if (pointers.some(pointer => unresolved.has(pointer))) { keepMembers(unit.ids); return true; }
+      if (pointers.some(pointer => failedSet.has(pointer))) {
+        for (let i = 0; i < members.length; i++) {
+          const memberId = members[i] && members[i].id;
+          if (memberId && failedSet.has(memberId)) continue;
+          if (await failAccount(members[i]) === 'auth') return 'auth';
+        }
+        return true;
+      }
+      if (pointers.some(pointer => parkedSet.has(pointer))) { keepMembers(unit.ids); return true; }
+      if (pointers.some(pointer => keptSet.has(pointer) || (!syncedSet.has(pointer) && ids.indexOf(pointer) > at))) {
+        keepMembers(unit.ids);
+        return true;
       }
       /** @type {(SyncDoc | null)[]} */
       const reads = [];
@@ -1615,7 +1640,8 @@
         });
         const changed = placementDiffers(members, nextRows);
         const unitId = unit.groupId || /** @type {string} */ (members[0].id);
-        if (typeof persistUnit === 'function') persistUnit(nextRows, stale, { placementChanged: changed, unitId });
+        if (typeof persistUnit !== 'function') { keepMembers(unit.ids); return true; }
+        persistUnit(nextRows, stale, { placementChanged: changed, unitId });
         nextRows.forEach(row => moveReplaced.push(row));
         stale.forEach(memberId => moveDropped.push(memberId));
         nextRows.forEach(row => { if (row.id) seen.add(row.id); });
@@ -1666,7 +1692,7 @@
       if (!local) { keepId(id); continue; }
       if (isSeed(local)) { syncId(id); continue; }
       if (!collectionFor(local)) { keepId(id); continue; }
-      const grouped = await flushMoveGroup(id, local);
+      const grouped = await flushMoveGroup(id, local, index);
       if (grouped === 'auth') return pack(true);
       if (grouped) continue;
       if (isAccountDoc(local)) {

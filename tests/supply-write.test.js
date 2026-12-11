@@ -593,7 +593,7 @@ async function runGroup(docs, opts) {
       if (box.recompute) return box.recompute(unit);
       return { ok: true, rows: unit.rows || [], pulled: true };
     },
-    persistUnit: (rows, dropped, meta) => {
+    persistUnit: box.persist === false ? undefined : (rows, dropped, meta) => {
       calls.push('persistUnit');
       (dropped || []).forEach(id => { delete byId[id]; });
       (rows || []).forEach(row => { if (row && row.id) byId[row.id] = row; });
@@ -737,18 +737,45 @@ test('S6-G11 one success marks every sibling synced', async () => {
   assert.ok(got.result.synced.includes('g_2'));
 });
 
+/**
+ * A read of the binding, or any property call, counts and throws.
+ * @param {string} name
+ * @param {{ n: number }} counter
+ * @returns {() => void}
+ */
+function denyGlobal(name, counter) {
+  /** @type {object[]} */
+  const targets = [];
+  targets.push(globalThis);
+  if (typeof global !== 'undefined' && global !== globalThis) targets.push(global);
+  const browser = /** @type {{ window?: object }} */ (globalThis).window;
+  if (browser && browser !== globalThis && browser !== global) targets.push(browser);
+  const saved = targets.map(obj => ({
+    obj,
+    had: Object.prototype.hasOwnProperty.call(obj, name),
+    desc: Object.getOwnPropertyDescriptor(obj, name),
+  }));
+  const deny = () => {
+    counter.n += 1;
+    throw new Error(name);
+  };
+  targets.forEach(obj => {
+    Object.defineProperty(obj, name, { configurable: true, get: deny });
+  });
+  return () => {
+    saved.forEach(row => {
+      if (row.had && row.desc) Object.defineProperty(row.obj, name, row.desc);
+      else delete /** @type {Record<string, unknown>} */ (row.obj)[name];
+    });
+  };
+}
+
 test('S6-G12 the flush uses writeGroup, adopts the server value, and does not touch storage', async () => {
   const rows = [ret('g', { groupId: 'g', groupSize: 2, groupQty: 2, value: 1 }), ret('g_2', { groupId: 'g', groupSize: 2, groupQty: 2, purchaseId: 'e2', value: 1 })];
-  const storage = { gets: 0 };
-  const prev = global.localStorage;
-  global.localStorage = /** @type {Storage} */ ({
-    getItem() { storage.gets += 1; return null; },
-    setItem() { storage.gets += 1; },
-    length: 0,
-    clear() {},
-    key() { return null; },
-    removeItem() {},
-  });
+  const storage = { n: 0 };
+  const idb = { n: 0 };
+  const restoreLs = denyGlobal('localStorage', storage);
+  const restoreIdb = denyGlobal('indexedDB', idb);
   const live = {};
   try {
     const result = await Sync.flushOutbox({
@@ -765,17 +792,20 @@ test('S6-G12 the flush uses writeGroup, adopts the server value, and does not to
     });
     assert.equal(result.adopted.length, 2);
     result.adopted.forEach(row => assert.equal(row.remote.value, 77));
-    assert.equal(storage.gets, 0);
+    assert.equal(storage.n, 0);
+    assert.equal(idb.n, 0);
     assert.ok(result.moveReplaced.length >= 1);
+    const bare = await runGroup(rows, { writeGroup: false });
+    assert.equal(bare.groups.length, 0);
+    assert.equal(bare.writes.length, 0);
+    assert.ok(bare.result.kept.includes('g'));
+    assert.ok(bare.result.kept.includes('g_2'));
+    assert.equal(storage.n, 0);
+    assert.equal(idb.n, 0);
   } finally {
-    if (prev) global.localStorage = prev;
-    else delete global.localStorage;
+    restoreLs();
+    restoreIdb();
   }
-  const bare = await runGroup(rows, { writeGroup: false });
-  assert.equal(bare.groups.length, 0);
-  assert.equal(bare.writes.length, 0);
-  assert.ok(bare.result.kept.includes('g'));
-  assert.ok(bare.result.kept.includes('g_2'));
 });
 
 test('S6-G13 a typed single return reads its own id, recomputes, and adopts a lost ack', async () => {
@@ -851,9 +881,14 @@ test('S6-G16 the pointer block does not fail one child of a unit', async () => {
     write: () => { throw Object.assign(new Error('no'), { client: true }); },
   });
   const failed = got.result.failed.map(row => row.id);
-  assert.equal(failed.includes('g'), false);
-  assert.equal(failed.includes('g_2'), false);
-  assert.equal(got.groups.length, 1);
+  assert.equal(failed.includes('missing-ag'), true);
+  assert.equal(failed.includes('g'), true);
+  assert.equal(failed.includes('g_2'), true);
+  assert.equal(got.groups.length, 0);
+  assert.equal(got.writes.includes('g'), false);
+  assert.equal(got.writes.includes('g_2'), false);
+  assert.equal(got.result.synced.includes('g'), false);
+  assert.equal(got.result.synced.includes('g_2'), false);
 });
 
 test('S6-G17 persist runs before the group write, and a crash keeps the new rows', async () => {
@@ -1136,4 +1171,190 @@ test('S6-G4 the live recompute drops rows that share the unit groupId', async ()
   });
   assert.equal(got.ok, true);
   assert.equal(got.rows[0].purchaseId, 'e2');
+});
+
+/**
+ * @param {string} id
+ * @returns {SyncDoc}
+ */
+function queuedPurchase(id) {
+  return /** @type {SyncDoc} */ ({ id, entryType: 'materials', projectId: 'pr', qty: 100, amount: 1000, unit: 'bag' });
+}
+
+/**
+ * @param {string} id
+ * @returns {SyncDoc}
+ */
+function queuedAgreement(id) {
+  return /** @type {SyncDoc} */ ({ id, docType: 'agreement', partyId: 'pa', projectId: 'pr' });
+}
+
+/**
+ * @param {string} id
+ * @returns {(local: { id?: string }) => void}
+ */
+function transientOn(id) {
+  return (local) => {
+    if (local && local.id === id) throw Object.assign(new Error('offline'), { code: 'unavailable' });
+  };
+}
+
+test('S6-G18 a return unit waits on an unsynced purchase or agreement', async () => {
+  const buy = queuedPurchase('buy');
+  const solo = ret('solo', { purchaseId: 'buy' });
+  const keptOnce = await runGroup([buy, solo], { ids: ['buy', 'solo'], write: transientOn('buy') });
+  assert.equal(keptOnce.groups.length, 0);
+  assert.equal(keptOnce.writes.includes('solo'), false);
+  assert.equal(keptOnce.calls.includes('persistUnit'), false);
+  assert.equal(keptOnce.calls.includes('writeGroup'), false);
+  assert.equal(keptOnce.result.failed.length, 0);
+  assert.ok(keptOnce.result.kept.includes('solo'));
+  assert.ok(keptOnce.result.kept.includes('buy'));
+
+  const pair = [
+    ret('g', { groupId: 'g', groupSize: 2, groupQty: 2, purchaseId: 'buy' }),
+    ret('g_2', { groupId: 'g', groupSize: 2, groupQty: 2, purchaseId: 'buy' }),
+  ];
+  const keptGroup = await runGroup([buy, ...pair], { ids: ['buy', 'g', 'g_2'], write: transientOn('buy') });
+  assert.equal(keptGroup.groups.length, 0);
+  assert.equal(keptGroup.writes.includes('g'), false);
+  assert.equal(keptGroup.writes.includes('g_2'), false);
+  assert.equal(keptGroup.calls.includes('persistUnit'), false);
+  assert.equal(keptGroup.calls.includes('writeGroup'), false);
+  assert.equal(keptGroup.result.failed.length, 0);
+  assert.ok(keptGroup.result.kept.includes('g'));
+  assert.ok(keptGroup.result.kept.includes('g_2'));
+
+  const ag = queuedAgreement('ag-wait');
+  const onAg = ret('agret', { agreementId: 'ag-wait' });
+  const keptAg = await runGroup([ag, onAg], { ids: ['ag-wait', 'agret'], write: transientOn('ag-wait') });
+  assert.equal(keptAg.groups.length, 0);
+  assert.equal(keptAg.writes.includes('agret'), false);
+  assert.equal(keptAg.calls.includes('persistUnit'), false);
+  assert.equal(keptAg.result.failed.length, 0);
+  assert.ok(keptAg.result.kept.includes('agret'));
+
+  const sentBuy = await runGroup([buy, solo], { ids: ['buy', 'solo'] });
+  assert.equal(sentBuy.calls.filter(name => name === 'writeGroup').length, 1);
+  assert.deepEqual(sentBuy.groups[0].rows.map(row => row.id), ['solo']);
+
+  const sentAg = await runGroup([ag, onAg], { ids: ['ag-wait', 'agret'] });
+  assert.equal(sentAg.calls.filter(name => name === 'writeGroup').length, 1);
+  assert.deepEqual(sentAg.groups[0].rows.map(row => row.id), ['agret']);
+
+  const refused = await runGroup([buy, ...pair], {
+    ids: ['buy', 'g', 'g_2'],
+    write: (local) => {
+      if (local && local.id === 'buy') throw Object.assign(new Error('no'), { client: true });
+    },
+  });
+  const failedIds = refused.result.failed.map(row => row.id);
+  assert.equal(refused.groups.length, 0);
+  assert.equal(refused.calls.includes('writeGroup'), false);
+  assert.equal(refused.calls.includes('persistUnit'), false);
+  assert.ok(failedIds.includes('buy'));
+  assert.ok(failedIds.includes('g'));
+  assert.ok(failedIds.includes('g_2'));
+  assert.equal(refused.result.synced.includes('g'), false);
+  assert.equal(refused.result.synced.includes('g_2'), false);
+});
+
+test('S6-N24 a creation unit without persistUnit is kept and not written', async () => {
+  const rows = [
+    ret('g', { groupId: 'g', groupSize: 2, groupQty: 2 }),
+    ret('g_2', { groupId: 'g', groupSize: 2, groupQty: 2, purchaseId: 'e2' }),
+  ];
+  const got = await runGroup(rows, { persist: false });
+  assert.equal(got.groups.length, 0);
+  assert.equal(got.calls.includes('writeGroup'), false);
+  assert.equal(got.calls.includes('persistUnit'), false);
+  assert.equal(got.writes.length, 0);
+  assert.equal(got.result.failed.length, 0);
+  assert.ok(got.result.kept.includes('g'));
+  assert.ok(got.result.kept.includes('g_2'));
+});
+
+test('S6-G19 the production persistUnit writes the store, the outbox and the placement flag', async () => {
+  const context = {
+    console, setTimeout, clearTimeout, Map, Set, Object, Array, String, Number, Promise, Error, TypeError, URL, URLSearchParams,
+    navigator: { onLine: true },
+    sessionStorage: { getItem() { return null; }, setItem() {} },
+    demoRole() { return ''; },
+    $() { return { hidden: true, textContent: '' }; },
+    withTimeout(p) { return Promise.resolve(p); },
+    signOutPending() { return ''; },
+    clearSignOutPending() {},
+    render() {},
+    holdSession() { return Promise.resolve(); },
+    paintBell() {},
+    sessionEpoch: 1,
+    syncNotice: '',
+    lastSyncAt: 0,
+    K: {
+      sessionUser: 'sessionUser', outbox: 'outbox', materialMoves: 'materialMoves', syncErrors: 'syncErrors',
+      entries: 'entries', agreements: 'agreements', accountTxns: 'accountTxns',
+      finance: 'finance', terms: 'terms', statusPending: 'statusPending',
+      projects: 'projects', subcontracts: 'subcontracts', amendments: 'amendments',
+      foremen: 'foremen', foremanMoves: 'foremanMoves', parties: 'parties',
+      statementApprovals: 'statementApprovals', laborReviews: 'laborReviews',
+    },
+    cache: {},
+  };
+  context.window = context;
+  context.globalThis = context;
+  context.location = { href: 'http://127.0.0.1/index.html', search: '' };
+  context.FIREBASE_CONFIG = { apiKey: 'demo', projectId: 'demo', authDomain: 'localhost' };
+  context.get = (key, fallback) => (context.cache[key] === undefined ? fallback : context.cache[key]);
+  context.set = (key, value) => { context.cache[key] = value; };
+  context.cache.sessionUser = { uid: 'owner-1', role: 'site', active: true };
+  context.cache.outbox = ['seed-flush'];
+  context.cache.materialMoves = [];
+  context.cache.syncErrors = {};
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(PUBLIC, 'ledger.js'), 'utf8'), context, { filename: 'ledger.js' });
+  vm.runInContext(fs.readFileSync(path.join(PUBLIC, 'sync.js'), 'utf8'), context, { filename: 'sync.js' });
+  vm.runInContext(fs.readFileSync(path.join(PUBLIC, 'sync-status.js'), 'utf8'), context, { filename: 'sync-status.js' });
+  const clientSource = fs.readFileSync(path.join(PUBLIC, 'firebase-client.js'), 'utf8')
+    + '\nglobalThis.__s6FlushRemote = flushRemote;\n'
+    + 'globalThis.__s6Arm = function (client) { fbPromise = Promise.resolve(client); };\n'
+    + 'globalThis.__s6ApplyMoveFlush = applyMoveFlush;\n';
+  vm.runInContext(clientSource, context, { filename: 'firebase-client.js' });
+  context.__s6Arm({
+    idToken: async () => 'tok',
+    refreshProfile: async () => ({ uid: 'owner-1', role: 'site', active: true }),
+    pull: async () => {},
+    writeLocal: async () => {},
+    updateProjectStatus: async () => {},
+  });
+  /** @type {((rows: readonly SyncDoc[], dropped: readonly string[], meta: { placementChanged?: boolean, unitId?: string }) => void) | null} */
+  let captured = null;
+  context.Sync.flushOutbox = async (opts) => {
+    captured = opts && opts.persistUnit;
+    return { synced: [], kept: [], failed: [], adopted: [], parked: [], moveReplaced: [], moveDropped: [] };
+  };
+  await context.__s6FlushRemote();
+  assert.equal(typeof captured, 'function');
+  const g = move('g', { groupId: 'g', groupSize: 3, groupQty: 3 });
+  const g2 = move('g_2', { groupId: 'g', groupSize: 3, groupQty: 3 });
+  const g3 = move('g_3', { groupId: 'g', groupSize: 3, groupQty: 3 });
+  context.cache.materialMoves = [g, g2, g3];
+  context.cache.outbox = ['g', 'g_2', 'g_3'];
+  const next = [
+    /** @type {SyncDoc} */ (Object.assign({}, g, { groupSize: 2 })),
+    /** @type {SyncDoc} */ (Object.assign({}, g2, { groupSize: 2 })),
+  ];
+  captured(next, ['g_3'], { placementChanged: true, unitId: 'g' });
+  const stored = context.cache.materialMoves.map(row => row.id).sort();
+  assert.deepEqual(stored, ['g', 'g_2']);
+  assert.equal(context.cache.materialMoves.find(row => row.id === 'g').groupSize, 2);
+  assert.equal(context.cache.materialMoves.find(row => row.id === 'g_2').groupSize, 2);
+  assert.equal(context.cache.outbox.includes('g_3'), false);
+  assert.equal(context.cache.outbox.includes('g'), true);
+  assert.equal(context.cache.outbox.includes('g_2'), true);
+  assert.equal(context.cache.placementChanged.g, true);
+  context.cache.outbox = ['g', 'g_2', 'g_3'];
+  context.__s6ApplyMoveFlush({ synced: [], kept: [], failed: [], moveDropped: ['g_3'] });
+  assert.equal(context.cache.outbox.includes('g_3'), false);
+  assert.equal(context.cache.outbox.includes('g'), true);
+  assert.equal(context.cache.outbox.includes('g_2'), true);
 });
