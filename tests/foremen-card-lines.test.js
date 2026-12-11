@@ -176,7 +176,8 @@ function summaryRows(html) {
   const region = cut < 0 ? html : html.slice(0, cut);
   let match = re.exec(region);
   while (match) {
-    const text = match[2].replace(/<[^>]*>/g, '');
+    const shown = /<b[^>]*>([^<]*)<\/b>/.exec(match[2]);
+    const text = shown ? shown[1] : '';
     const digits = text.replace(/[^\d]/g, '');
     const n = digits.length ? Number(digits) : 0;
     rows.push({ label: match[1], amount: text.includes('\u2212') ? -n : n });
