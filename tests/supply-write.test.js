@@ -849,8 +849,9 @@ test('S6-G16 the pointer block does not fail one child of a unit', async () => {
     write: () => { throw Object.assign(new Error('no'), { client: true }); },
   });
   const failed = got.result.failed.map(row => row.id);
-  assert.equal(failed.includes('g') && !failed.includes('g_2'), false);
-  assert.equal(failed.includes('g_2') && !failed.includes('g'), false);
+  assert.equal(failed.includes('g'), false);
+  assert.equal(failed.includes('g_2'), false);
+  assert.equal(got.groups.length, 1);
 });
 
 test('S6-G17 persist runs before the group write, and a crash keeps the new rows', async () => {
@@ -1053,4 +1054,79 @@ test('S6-G7 two rows on one purchase throw before a transaction', async () => {
     (err) => /** @type {{ moveRefused?: string }} */ (err).moveRefused === 'samePurchaseTwice',
   );
   assert.equal(transactions, 0);
+});
+
+test('S6-G4 the live recompute drops rows that share the unit groupId', async () => {
+  const context = {
+    console, setTimeout, clearTimeout, Map, Set, Object, Array, String, Number, Promise, Error, TypeError, URL, URLSearchParams,
+    navigator: { onLine: true },
+    sessionStorage: { getItem() { return null; }, setItem() {} },
+    demoRole() { return ''; },
+    $() { return { hidden: true, textContent: '' }; },
+    withTimeout(p) { return Promise.resolve(p); },
+    signOutPending() { return ''; },
+    clearSignOutPending() {},
+    MaterialSupply: MS,
+    K: {
+      sessionUser: 'sessionUser', outbox: 'outbox', materialMoves: 'materialMoves', syncErrors: 'syncErrors',
+      entries: 'entries', agreements: 'agreements', accountTxns: 'accountTxns',
+    },
+    cache: {},
+  };
+  context.window = context;
+  context.globalThis = context;
+  context.location = { href: 'http://127.0.0.1/index.html', search: '' };
+  context.FIREBASE_CONFIG = { apiKey: 'demo', projectId: 'demo', authDomain: 'localhost' };
+  context.get = (key, fallback) => (context.cache[key] === undefined ? fallback : context.cache[key]);
+  context.set = (key, value) => { context.cache[key] = value; };
+  context.cache.sessionUser = { uid: 'owner-1', role: 'owner', active: true };
+  context.cache.agreements = [agreement()];
+  context.cache.entries = [purchase({ qty: 20, amount: 1000 }), purchase({ id: 'e2', qty: 20, amount: 1000 })];
+  context.cache.accountTxns = [];
+  context.cache.syncErrors = {};
+  context.cache.materialMoves = [
+    move('other', { qty: 10, purchaseId: 'e2' }),
+    move('gone', { qty: 10, purchaseId: 'e1', groupId: 'g', groupSize: 1, groupQty: 10, move: 'supply' }),
+  ];
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(PUBLIC, 'ledger.js'), 'utf8'), context, { filename: 'ledger.js' });
+  vm.runInContext(fs.readFileSync(path.join(PUBLIC, 'sync.js'), 'utf8'), context, { filename: 'sync.js' });
+  vm.runInContext(fs.readFileSync(path.join(PUBLIC, 'sync-status.js'), 'utf8'), context, { filename: 'sync-status.js' });
+  vm.runInContext(fs.readFileSync(path.join(PUBLIC, 'firebase-client.js'), 'utf8'), context, { filename: 'firebase-client.js' });
+  const fb = await context.createFirebaseClient({
+    initializeApp() { return { name: 'g4' }; },
+    deleteApp() { return Promise.resolve(); },
+    getApps() { return []; },
+    authMod: {
+      getAuth() { return { authStateReady() { return Promise.resolve(); }, currentUser: { uid: 'owner-1' } }; },
+      connectAuthEmulator() {},
+      signOut() { return Promise.resolve(); },
+    },
+    fsMod: {
+      memoryLocalCache() { return {}; },
+      initializeFirestore() { return {}; },
+      getFirestore() { return {}; },
+      connectFirestoreEmulator() {},
+      clearIndexedDbPersistence() { return Promise.resolve(); },
+      terminate() { return Promise.resolve(); },
+      serverTimestamp() { return { _methodName: 'serverTimestamp' }; },
+      doc() { return {}; },
+      collection() { return {}; },
+      query() { return {}; },
+      where() { return {}; },
+      Timestamp: { fromMillis(ms) { return ms; } },
+      runTransaction() { return Promise.resolve(); },
+      getDocFromServer() { return Promise.resolve({ exists() { return false; }, data() { return null; } }); },
+      getDocsFromServer() { return Promise.resolve({ docs: [] }); },
+    },
+  }, context.fbGeneration);
+  const sample = move('g', {
+    move: 'return', qty: 10, groupId: 'g', groupSize: 1, groupQty: 10, purchaseId: 'e1',
+    agreementId: 'ag', partyId: 'pa', projectId: 'pr', unit: 'bag', txnDate: '2026-12-08',
+  });
+  const got = await fb.recomputeUnit({
+    kind: 'create', ids: ['g'], typed: false, groupId: 'g', rows: [sample],
+  });
+  assert.equal(got.ok, true);
+  assert.equal(got.rows[0].purchaseId, 'e2');
 });
