@@ -619,7 +619,7 @@ test('S6-G1 a lost ack adopts both children and does not recompute', async () =>
   rows.forEach(row => { server[row.id] = Object.assign({}, row, { value: 99, createdAtServer: 50, docType: 'materialMove' }); });
   const got = await runGroup(rows, { server });
   assert.equal(typeof Sync.moveGroupOf, 'function');
-  assert.equal(Sync.moveGroupOf(rows[0]).kind, 'create');
+  assert.equal(Sync.moveGroupOf(/** @type {SyncDoc} */ (rows[0])).kind, 'create');
   assert.equal(got.groups.length, 0);
   assert.equal(got.calls.includes('recomputeUnit'), false);
   assert.equal(got.result.failed.length, 0);
@@ -903,11 +903,16 @@ test('S6-G4 a changed placement is recorded and the recompute input drops the un
 test('S6-N5 supplyOn and supplyInputs are top-level once, in render.js', () => {
   const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
   const scripts = [];
-  const re = /<script src="([^"]+)"><\/script>/g;
-  let match = re.exec(html);
-  while (match) {
-    scripts.push(match[1]);
-    match = re.exec(html);
+  const open = '<script src="';
+  let from = 0;
+  while (from < html.length) {
+    const at = html.indexOf(open, from);
+    if (at < 0) break;
+    const start = at + open.length;
+    const end = html.indexOf('"', start);
+    if (end < 0) break;
+    scripts.push(html.slice(start, end));
+    from = end + 1;
   }
   /** @type {string[]} */
   const supplyOn = [];
