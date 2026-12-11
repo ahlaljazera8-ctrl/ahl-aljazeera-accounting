@@ -1122,7 +1122,7 @@ Doubt for EA: `projectDueWithSupply` subtracts the full `supplyDeducted` and doe
 
 ## Material supply S6a
 
-Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». The 81-row counts above stay as they are. `public/sw.js` `VERSION` and `Ledger.APP_VERSION` move from `aj-p0-v109` to `aj-p0-v110` because `public/` changed. Nothing is deployed. `SUPPLY_ON` stays `false`. `WASTE_PCT` is not set. Do not merge. Do not deploy. S6b is not started.
+Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». The 81-row counts above stay as they are. `public/sw.js` `VERSION` and `Ledger.APP_VERSION` move from `aj-p0-v109` to `aj-p0-v110` because `public/` changed. Nothing is deployed. `SUPPLY_ON` stays `false`. The waste percent is not added. Do not merge. Do not deploy. S6b is not started.
 
 Ameer 2026-12-11 12:01 Baghdad (AGREEMENTS.md:280, verbatim): «ابدء ب s6». The earlier goes still bind: «بدون دمج أو نشر إلا بموافقتي» (AGREEMENTS.md, 2026-12-08 22:38) and Q-A5 «كل دمج بموافقتي ويّا الـ SHA». This block is S6a only: the write path and the group-aware flush. Client code only. No screen calls the builders. There is no rules change, no CSV change, no new Arabic string and no visible change. The merge needs a merge go that names the head SHA.
 
