@@ -108,6 +108,25 @@ interface FlushResult {
   failed?: readonly FlushRow[];
   kept?: readonly string[];
   parked?: readonly string[];
+  adopted?: readonly { id: string; remote: SyncDoc }[];
+  moveReplaced?: readonly SyncDoc[];
+  moveDropped?: readonly string[];
+  authDead?: boolean;
+}
+
+interface MoveUnit {
+  kind: 'create' | 'reverse';
+  ids: readonly string[];
+  typed: boolean;
+  groupId: string | null;
+  rows?: readonly SyncDoc[];
+}
+
+type MoveRecompute = { ok: true; rows: SyncDoc[]; pulled: true } | { ok: false; code?: string; transient?: boolean };
+
+interface MovePersistMeta {
+  placementChanged?: boolean;
+  unitId?: string;
 }
 
 type DependencyRead =
@@ -995,6 +1014,10 @@ interface FlushCall {
   projectProbe?: (local: SyncDoc) => Promise<ProjectProbe | null> | ProjectProbe | null;
   readDependency?: (id: string) => Promise<DependencyRead>;
   mintId?: () => string;
+  writeGroup?: (rows: readonly SyncDoc[], kind: 'create' | 'reverse') => unknown;
+  recomputeUnit?: (unit: MoveUnit) => Promise<MoveRecompute> | MoveRecompute;
+  persistUnit?: (rows: readonly SyncDoc[], droppedIds: readonly string[], meta?: MovePersistMeta) => void;
+  syncErrors?: Readonly<Record<string, unknown>> | null;
 }
 
 interface PullCall {
@@ -1093,6 +1116,8 @@ interface SyncApi {
     slotLosers: { key: string; doc: SyncDoc }[];
     linkRefusals: { localId: string; doc: SyncDoc }[];
     authDead: boolean;
+    moveReplaced: SyncDoc[];
+    moveDropped: string[];
   }>;
   queueRefusal(doc: SyncDoc | null | undefined): string | null;
   localDoc(id: string, stores: QueueStores | null | undefined): SyncDoc | null;
@@ -1109,6 +1134,12 @@ interface SyncApi {
   MATERIAL_MARK: string;
   materialMoveReads(user: SyncUser | null | undefined, since: unknown): readonly ReadSpec[];
   pullMaterialMoves(opts: SubPull): Promise<{ materialMoves: SyncDoc[]; watermark: number | null } | null>;
+  parentPointers(doc: SyncDoc | null | undefined): string[];
+  moveGroupOf(doc: SyncDoc | null | undefined): MoveUnit | null;
+  mergeAttributionRows(
+    serverRows: readonly SyncDoc[] | null | undefined,
+    localRows: readonly SyncDoc[] | null | undefined,
+  ): SyncDoc[];
   slotLoserKey(id: string): string;
   slotLoserViews(
     losers: Readonly<Record<string, SyncDoc>> | null | undefined,
@@ -1903,6 +1934,135 @@ interface MaterialMove {
   createdAtDevice?: number;
   reversesId?: string;
   deduct?: boolean;
+  docType?: 'materialMove';
+  enteredPurchaseId?: string;
+  groupId?: string;
+  groupSize?: number;
+  groupQty?: number;
+  note?: string;
+  createdBy?: string;
+  createdByName?: string;
+  deviceId?: string;
+  reversalReason?: string;
+}
+
+type SupplyCode =
+  | 'noType'
+  | 'notUnit'
+  | 'noQty'
+  | 'nothingLeft'
+  | 'overPurchase'
+  | 'purchaseReversed'
+  | 'purchaseMissing'
+  | 'executed'
+  | 'qty'
+  | 'aboveHoldings'
+  | 'short'
+  | 'noBasis'
+  | 'tooManyPurchases'
+  | 'laterMoves'
+  | 'unitMismatch'
+  | 'maybeDuplicate'
+  | 'otherMaterial'
+  | 'excess'
+  | 'unplaced'
+  | 'roundLine'
+  | 'notFinal'
+  | 'partialGroup'
+  | 'samePurchaseTwice';
+
+interface SupplyBuildInput {
+  agreement?: {
+    id?: string;
+    method?: string;
+    materials?: string;
+    unitName?: string;
+    partyId?: string;
+    projectId?: string;
+  } | null;
+  purchase?: {
+    id?: string;
+    qty?: number;
+    unit?: string;
+    amount?: number;
+    currency?: string;
+    entryType?: string;
+    description?: string;
+    isReversal?: boolean;
+  } | null;
+  moves?: readonly MaterialMove[] | null;
+  purchases?: readonly object[] | null;
+  syncErrors?: Readonly<Record<string, unknown>> | null;
+  qty?: number;
+  txnDate?: string;
+  id?: string;
+  createdAtDevice?: number;
+  createdBy?: string;
+  createdByName?: string;
+  deviceId?: string;
+}
+
+type SupplyBuildResult = { ok: true; row: MaterialMove; warnings: SupplyCode[] } | { ok: false; codes: SupplyCode[] };
+
+interface ReturnBuildInput {
+  agreement?: {
+    id?: string;
+    method?: string;
+    materials?: string;
+    unitName?: string;
+    partyId?: string;
+    projectId?: string;
+  } | null;
+  purchases?: readonly object[] | null;
+  moves?: readonly MaterialMove[] | null;
+  txns?: readonly FoldDoc[] | null;
+  syncErrors?: Readonly<Record<string, unknown>> | null;
+  q?: number;
+  txnDate?: string;
+  id?: string;
+  enteredPurchaseId?: string;
+  note?: string;
+  createdAtDevice?: number;
+  createdBy?: string;
+  createdByName?: string;
+  deviceId?: string;
+}
+
+type ReturnBuildResult =
+  | { ok: true; rows: MaterialMove[]; placedElsewhere: boolean; warnings: SupplyCode[] }
+  | { ok: false; codes: SupplyCode[] };
+
+interface MoveReversalInput {
+  rows?: readonly MaterialMove[] | null;
+  moves?: readonly MaterialMove[] | null;
+  txns?: readonly FoldDoc[] | null;
+  agreement?: { id?: string; method?: string; unitName?: string; partyId?: string; projectId?: string } | null;
+  syncErrors?: Readonly<Record<string, unknown>> | null;
+  reversalReason?: string;
+  createdAtDevice?: number;
+  createdBy?: string;
+  createdByName?: string;
+  deviceId?: string;
+}
+
+interface SupplyWarningInput {
+  moves?: readonly MaterialMove[] | null;
+  agreement?: {
+    id?: string;
+    method?: string;
+    materials?: string;
+    unitName?: string;
+    partyId?: string;
+    projectId?: string;
+  } | null;
+  purchase?: { id?: string; unit?: string } | null;
+  txns?: readonly FoldDoc[] | null;
+  basisOf?: Readonly<Record<string, { A0: number; N0: number }>> | null;
+  asOf?: string;
+  syncErrors?: Readonly<Record<string, unknown>> | null;
+  executed?: number;
+  qty?: number;
+  txnDate?: string;
 }
 
 interface SupplyLot {
@@ -2041,6 +2201,12 @@ interface MaterialSupplyApi {
     errors: Readonly<Record<string, unknown>> | null | undefined,
     start: string | null,
   ): number;
+  buildSupply(input: SupplyBuildInput | null | undefined): SupplyBuildResult;
+  buildContractorReturn(input: ReturnBuildInput | null | undefined): ReturnBuildResult;
+  buildMoveReversal(
+    input: MoveReversalInput | null | undefined,
+  ): { ok: true; rows: MaterialMove[] } | { ok: false; codes: SupplyCode[] };
+  supplyWarnings(input: SupplyWarningInput | null | undefined): SupplyCode[];
 }
 
 interface AccountsApi {

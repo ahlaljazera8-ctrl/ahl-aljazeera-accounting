@@ -914,7 +914,9 @@
   function parentPointers(doc) {
     /** @type {string[]} */
     const out = [];
-    ['targetId', 'reversesId', 'supersedesId', 'settlesId'].forEach(key => {
+    const keys = ['targetId', 'reversesId', 'supersedesId', 'settlesId'];
+    if (doc && doc.docType === 'materialMove') keys.push('agreementId', 'purchaseId');
+    keys.forEach(key => {
       const value = doc && doc[key];
       if (typeof value === 'string' && value && value.indexOf('rev_') !== 0) out.push(value);
     });
@@ -1271,8 +1273,56 @@
     return err.client === true || /document reference/i.test(String(err.message || ''));
   }
 
+  /**
+   * A return creation group, a typed single return, or a grouped return reversal.
+   * Supplies and ungrouped reversals stay on the one-row write.
+   * @param {SyncDoc | null | undefined} doc
+   * @returns {{ kind: 'create' | 'reverse', ids: string[], typed: boolean, groupId: string | null } | null}
+   */
+  function moveGroupOf(doc) {
+    if (!doc || doc.docType !== 'materialMove' || doc.move !== 'return') return null;
+    const reversal = typeof doc.reversesId === 'string' && doc.reversesId.length > 0;
+    const grouped = typeof doc.groupId === 'string' && doc.groupId && typeof doc.groupSize === 'number' && doc.groupSize >= 1 && doc.groupSize <= 3;
+    if (!reversal) {
+      if (grouped) {
+        /** @type {string[]} */
+        const childIds = [];
+        for (let k = 1; k <= /** @type {number} */ (doc.groupSize); k++) {
+          childIds.push(k === 1 ? /** @type {string} */ (doc.groupId) : /** @type {string} */ (doc.groupId) + '_' + k);
+        }
+        return { kind: 'create', ids: childIds, typed: false, groupId: /** @type {string} */ (doc.groupId) };
+      }
+      if (typeof doc.id === 'string' && doc.id && doc.groupId == null && doc.groupSize == null) {
+        return { kind: 'create', ids: [doc.id], typed: true, groupId: null };
+      }
+      return null;
+    }
+    if (!grouped) return null;
+    /** @type {string[]} */
+    const revIds = [];
+    for (let k = 1; k <= /** @type {number} */ (doc.groupSize); k++) {
+      const child = k === 1 ? /** @type {string} */ (doc.groupId) : /** @type {string} */ (doc.groupId) + '_' + k;
+      revIds.push('rev_' + child);
+    }
+    return { kind: 'reverse', ids: revIds, typed: false, groupId: /** @type {string} */ (doc.groupId) };
+  }
+
+  /**
+   * Attribution input. On one id the server row wins. A local id the server does not have stays.
+   * @param {readonly SyncDoc[] | null | undefined} serverRows
+   * @param {readonly SyncDoc[] | null | undefined} localRows
+   * @returns {SyncDoc[]}
+   */
+  function mergeAttributionRows(serverRows, localRows) {
+    /** @type {Map<string, SyncDoc>} */
+    const map = new Map();
+    (localRows || []).forEach(row => { if (row && row.id) map.set(row.id, row); });
+    (serverRows || []).forEach(row => { if (row && row.id) map.set(row.id, row); });
+    return Array.from(map.values());
+  }
+
   /** @param {FlushCall} opts */
-  async function flushOutbox({ ids, load, write, exists, readServer, projectProbe, readDependency, mintId }) {
+  async function flushOutbox({ ids, load, write, exists, readServer, projectProbe, readDependency, mintId, writeGroup, recomputeUnit, persistUnit, syncErrors }) {
     const Status = statusApi();
     /** @type {string[]} */
     const synced = [];
@@ -1294,8 +1344,15 @@
     const parkedSet = new Set();
     const unresolved = new Set();
     const seen = new Set();
+    /** @type {SyncDoc[]} */
+    const moveReplaced = [];
+    /** @type {string[]} */
+    const moveDropped = [];
+    const errorMap = syncErrors && typeof syncErrors === 'object' ? syncErrors : {};
+    /** @param {string} id */
+    const isErrored = id => !!(id && Object.prototype.hasOwnProperty.call(errorMap, id));
     /** @param {boolean} authDead */
-    const pack = authDead => ({ synced, kept, failed, adopted, parked, slotLosers, linkRefusals, authDead });
+    const pack = authDead => ({ synced, kept, failed, adopted, parked, slotLosers, linkRefusals, authDead, moveReplaced, moveDropped });
     /** @param {string} id */
     const keepId = id => { kept.push(id); keptSet.add(id); };
     /** @param {string} id */
@@ -1421,6 +1478,211 @@
       }
       return 'refused';
     }
+    /**
+     * @param {SyncDoc[]} rows
+     */
+    function parkConflict(rows) {
+      const message = Status ? Status.CONFLICT : '';
+      rows.forEach(row => {
+        if (row && row.id && !failedSet.has(row.id)) failId(row.id, message);
+      });
+    }
+    /**
+     * @param {string[]} memberIds
+     */
+    function keepMembers(memberIds) {
+      memberIds.forEach(memberId => {
+        if (memberId && !keptSet.has(memberId) && !syncedSet.has(memberId) && !failedSet.has(memberId)) keepId(memberId);
+      });
+    }
+    /**
+     * @param {readonly SyncDoc[]} before
+     * @param {readonly SyncDoc[]} after
+     * @returns {boolean}
+     */
+    function placementDiffers(before, after) {
+      const left = before.map(row => row && row.purchaseId).filter(Boolean).slice().sort();
+      const right = after.map(row => row && row.purchaseId).filter(Boolean).slice().sort();
+      if (left.length !== right.length) return true;
+      for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return true;
+      return false;
+    }
+    /**
+     * One return unit, before the per-document pointer block.
+     * @param {string} id
+     * @param {SyncDoc} local
+     * @param {number} index
+     * @returns {Promise<boolean | 'auth'>}
+     */
+    async function flushMoveGroup(id, local, index) {
+      const unit = moveGroupOf(local);
+      if (id) seen.add(id);
+      if (!unit) return false;
+      /** @type {SyncDoc[]} */
+      const members = [];
+      unit.ids.forEach(memberId => {
+        const row = load(memberId);
+        if (row) members.push(row);
+      });
+      if (!members.length) members.push(local);
+      unit.ids.forEach(memberId => seen.add(memberId));
+      members.forEach(row => { if (row.id) seen.add(row.id); });
+      if (typeof writeGroup !== 'function') {
+        keepMembers(unit.ids);
+        return true;
+      }
+      if (unit.kind === 'reverse') {
+        for (let i = 0; i < members.length; i++) {
+          const originalId = typeof members[i].reversesId === 'string' ? members[i].reversesId : '';
+          if (originalId && isErrored(originalId)) {
+            parkConflict(members);
+            return true;
+          }
+        }
+        for (let i = 0; i < members.length; i++) {
+          const originalId = typeof members[i].reversesId === 'string' ? members[i].reversesId : '';
+          if (originalId && ids.indexOf(originalId) !== -1 && !syncedSet.has(originalId)) {
+            keepMembers(unit.ids);
+            return true;
+          }
+        }
+      }
+      const at = typeof index === 'number' ? index : ids.indexOf(id);
+      /** @type {string[]} */
+      const pointers = [];
+      members.forEach(row => {
+        ['agreementId', 'purchaseId'].forEach(key => {
+          const value = /** @type {Record<string, unknown>} */ (row)[key];
+          if (typeof value !== 'string' || !value || value.indexOf('rev_') === 0) return;
+          if (pointers.indexOf(value) === -1) pointers.push(value);
+        });
+      });
+      if (pointers.some(pointer => unresolved.has(pointer))) { keepMembers(unit.ids); return true; }
+      if (pointers.some(pointer => failedSet.has(pointer))) {
+        for (let i = 0; i < members.length; i++) {
+          const memberId = members[i] && members[i].id;
+          if (memberId && failedSet.has(memberId)) continue;
+          if (await failAccount(members[i]) === 'auth') return 'auth';
+        }
+        return true;
+      }
+      if (pointers.some(pointer => parkedSet.has(pointer))) { keepMembers(unit.ids); return true; }
+      if (pointers.some(pointer => keptSet.has(pointer) || (!syncedSet.has(pointer) && ids.indexOf(pointer) > at))) {
+        keepMembers(unit.ids);
+        return true;
+      }
+      /** @type {(SyncDoc | null)[]} */
+      const reads = [];
+      for (let i = 0; i < members.length; i++) {
+        if (typeof readServer !== 'function') { reads.push(null); continue; }
+        try {
+          const remote = /** @type {SyncDoc | null | undefined} */ (await readServer(members[i]));
+          reads.push(remote || null);
+        } catch (err) {
+          const failure = /** @type {SyncFailure} */ (err);
+          if (Status && Status.isDeadAuth(failure)) { keepMembers(unit.ids); return 'auth'; }
+          if (!Status || Status.isTransient(failure)) { keepMembers(unit.ids); return true; }
+          reads.push(null);
+        }
+      }
+      const present = reads.map(remote => !!remote);
+      const allPresent = present.length === members.length && present.every(Boolean);
+      const nonePresent = present.every(flag => !flag);
+      if (!allPresent && !nonePresent) {
+        parkConflict(members);
+        return true;
+      }
+      if (allPresent) {
+        let mismatch = false;
+        for (let i = 0; i < members.length; i++) {
+          if (!(Status && Status.sameContent(members[i], /** @type {SyncDoc} */ (reads[i])))) mismatch = true;
+        }
+        if (mismatch) { parkConflict(members); return true; }
+        for (let i = 0; i < members.length; i++) adoptServer(members[i], /** @type {SyncDoc} */ (reads[i]));
+        return true;
+      }
+      /** @type {SyncDoc[]} */
+      let rowsToWrite = members.slice();
+      if (unit.kind === 'create') {
+        if (typeof recomputeUnit !== 'function') { keepMembers(unit.ids); return true; }
+        /** @type {MoveRecompute | null | undefined} */
+        let recomputed;
+        try {
+          recomputed = /** @type {MoveRecompute} */ (await recomputeUnit(Object.assign({}, unit, { rows: members })));
+        } catch (err) {
+          const failure = /** @type {SyncFailure} */ (err);
+          if (Status && Status.isDeadAuth(failure)) { keepMembers(unit.ids); return 'auth'; }
+          keepMembers(unit.ids);
+          return true;
+        }
+        if (!recomputed || recomputed.ok === false) {
+          const failed = /** @type {{ transient?: boolean, code?: string } | null | undefined} */ (recomputed);
+          if (failed && failed.transient) { keepMembers(unit.ids); return true; }
+          for (let i = 0; i < members.length; i++) {
+            if (await failAccount(members[i]) === 'auth') return 'auth';
+          }
+          return true;
+        }
+        const nextRows = Array.isArray(recomputed.rows) ? recomputed.rows.filter(row => row && row.id) : [];
+        if (nextRows.length > 3) {
+          for (let i = 0; i < members.length; i++) {
+            if (await failAccount(members[i]) === 'auth') return 'auth';
+          }
+          return true;
+        }
+        /** @type {Set<string>} */
+        const nextIds = new Set(nextRows.map(row => /** @type {string} */ (row.id)));
+        /** @type {string[]} */
+        const stale = [];
+        unit.ids.forEach(memberId => { if (!nextIds.has(memberId)) stale.push(memberId); });
+        members.forEach(row => {
+          if (row.id && !nextIds.has(row.id) && stale.indexOf(row.id) === -1) stale.push(row.id);
+        });
+        const changed = placementDiffers(members, nextRows);
+        const unitId = unit.groupId || /** @type {string} */ (members[0].id);
+        if (typeof persistUnit !== 'function') { keepMembers(unit.ids); return true; }
+        persistUnit(nextRows, stale, { placementChanged: changed, unitId });
+        nextRows.forEach(row => moveReplaced.push(row));
+        stale.forEach(memberId => moveDropped.push(memberId));
+        nextRows.forEach(row => { if (row.id) seen.add(row.id); });
+        stale.forEach(memberId => seen.add(memberId));
+        rowsToWrite = nextRows;
+      }
+      if (!rowsToWrite.length || rowsToWrite.length > 3) {
+        keepMembers(unit.ids);
+        return true;
+      }
+      try {
+        await writeGroup(rowsToWrite, unit.kind);
+      } catch (err) {
+        const failure = /** @type {SyncFailure} */ (err);
+        if (Status && Status.isDeadAuth(failure)) { keepMembers(rowsToWrite.map(row => /** @type {string} */ (row.id))); return 'auth'; }
+        if (!Status || Status.isTransient(failure)) { keepMembers(rowsToWrite.map(row => /** @type {string} */ (row.id))); return true; }
+        for (let i = 0; i < rowsToWrite.length; i++) {
+          if (await failAccount(rowsToWrite[i], failure) === 'auth') return 'auth';
+        }
+        return true;
+      }
+      if (typeof readServer === 'function') {
+        for (let i = 0; i < rowsToWrite.length; i++) {
+          const row = rowsToWrite[i];
+          try {
+            const remote = /** @type {SyncDoc | null | undefined} */ (await readServer(row));
+            if (remote && Status && Status.sameContent(row, remote)) {
+              adoptServer(row, remote);
+              continue;
+            }
+          } catch (readErr) {
+            const failure = /** @type {SyncFailure} */ (readErr);
+            if (Status && Status.isDeadAuth(failure)) { keepMembers([/** @type {string} */ (row.id)]); return 'auth'; }
+          }
+          if (row.id && !syncedSet.has(row.id)) syncId(row.id);
+        }
+      } else {
+        rowsToWrite.forEach(row => { if (row.id && !syncedSet.has(row.id)) syncId(row.id); });
+      }
+      return true;
+    }
     for (let index = 0; index < ids.length; index++) {
       const id = ids[index];
       if (seen.has(id)) continue;
@@ -1430,6 +1692,9 @@
       if (!local) { keepId(id); continue; }
       if (isSeed(local)) { syncId(id); continue; }
       if (!collectionFor(local)) { keepId(id); continue; }
+      const grouped = await flushMoveGroup(id, local, index);
+      if (grouped === 'auth') return pack(true);
+      if (grouped) continue;
       if (isAccountDoc(local)) {
         const pointers = parentPointers(local);
         const table = purposesTable();
@@ -1577,7 +1842,8 @@
     contractAmountOf, withoutContractAmount, splitProjectSave, projectsForClient, financeReads, personInput,
     readSetKey, readSetChanged, stripMoney, termsPayload, subcontractReads, pullSubcontracts,
     exactProjectName, projectDeleteDocs, projectDeleteBatches, missingRequestedIds, dropProjectLocal,
-    queueRefusal, localDoc, accountReads, pullAccounts, ACCOUNTS_MARK, MATERIAL_MARK, materialMoveReads, pullMaterialMoves, slotLoserKey, slotLoserViews, linkRefusalViews,
+    queueRefusal, localDoc, parentPointers, accountReads, pullAccounts, ACCOUNTS_MARK, MATERIAL_MARK, materialMoveReads, pullMaterialMoves, slotLoserKey, slotLoserViews, linkRefusalViews,
+    moveGroupOf, mergeAttributionRows,
     moveCapOpOf, moveCapStep, MOVE_CAP_COLLECTION,
   };
   return Object.assign(api, {

@@ -1482,6 +1482,7 @@ test('CS1 material-supply is named only in the module, sw.js and the S5 callers'
     'accounts-statement.js',
     'accounts-view.js',
     'accounts.js',
+    'firebase-client.js',
     'index.html',
     'material-supply.js',
     'render.js',

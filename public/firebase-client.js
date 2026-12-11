@@ -367,8 +367,197 @@ async function createFirebaseClient(mods, generation) {
       }
     }
   }
+  /**
+   * One transaction for every child of one return unit. Two rows on one purchase never open it.
+   * @param {readonly SyncDoc[] | null | undefined} rows
+   * @param {'create' | 'reverse'} kind
+   * @returns {Promise<void>}
+   */
+  async function writeMoveGroup(rows, kind) {
+    const list = Array.isArray(rows) ? rows.filter(row => row && row.id) : [];
+    if (kind !== 'create' && kind !== 'reverse') throw { client: true, moveRefused: 'bad' };
+    if (!list.length || list.length > 3) throw { client: true, moveRefused: 'bad' };
+    /** @type {Set<string>} */
+    const seenPurchase = new Set();
+    for (let i = 0; i < list.length; i++) {
+      const purchaseId = list[i].purchaseId;
+      if (typeof purchaseId !== 'string' || !purchaseId || seenPurchase.has(purchaseId)) {
+        throw { client: true, moveRefused: 'samePurchaseTwice' };
+      }
+      seenPurchase.add(purchaseId);
+    }
+    const caps = moveCapSync();
+    const uid = auth.currentUser && auth.currentUser.uid ? auth.currentUser.uid : '';
+    const tries = caps.CAP_TRIES;
+    for (let attempt = 1; attempt <= tries; attempt++) {
+      /** @type {{ exists: boolean, lastOpId: string | null }[]} */
+      const attemptReads = [];
+      try {
+        await fsMod.runTransaction(fdb, async (/** @type {{ get(ref: unknown): Promise<any>, set(ref: unknown, data: unknown): unknown }} */ tx) => {
+          /** @type {{ clean: SyncDoc, step: { value: number, cap: { purchaseId: string, projectId: string, currency: string, A0: number, N0: number, returnedTotal: number, returnedQty: number, outQty: number, lastOpId: string } }, capRef: unknown, opRef: unknown }[]} */
+          const ready = [];
+          for (let i = 0; i < list.length; i++) {
+            const clean = list[i];
+            const op = caps.moveCapOpOf(clean);
+            if (!op) throw { moveRefused: 'bad' };
+            const opRef = fsMod.doc(fdb, 'materialMoves', String(clean.id));
+            const capRef = fsMod.doc(fdb, caps.MOVE_CAP_COLLECTION, op.purchaseId);
+            const purchaseRef = fsMod.doc(fdb, 'ledgerEntries', op.purchaseId);
+            const purchaseRevRef = fsMod.doc(fdb, 'ledgerEntries', 'rev_' + op.purchaseId);
+            const reversal = op.kind === 'supplyRev' || op.kind === 'returnRev';
+            const originalRef = reversal && typeof clean.reversesId === 'string' && clean.reversesId
+              ? fsMod.doc(fdb, 'materialMoves', clean.reversesId)
+              : null;
+            const opSnap = await tx.get(opRef);
+            if (opSnap.exists()) throw { code: 'already-exists' };
+            const capSnap = capView(await tx.get(capRef));
+            const purchaseSnap = await tx.get(purchaseRef);
+            const purchaseRevSnap = await tx.get(purchaseRevRef);
+            /** @type {SyncDoc | null} */
+            let original = null;
+            if (originalRef) {
+              const originalSnap = await tx.get(originalRef);
+              original = originalSnap.exists() ? originalSnap.data() : null;
+            }
+            attemptReads[i] = { exists: capSnap.exists, lastOpId: capSnap.lastOpId };
+            const step = caps.moveCapStep({
+              op,
+              prev: capSnap.exists ? capSnap.data : null,
+              purchase: purchaseSnap.exists() ? purchaseSnap.data() : null,
+              purchaseLive: !purchaseRevSnap.exists(),
+              original,
+            });
+            if (!step.ok) throw { moveRefused: /** @type {{ reason: string }} */ (step).reason };
+            ready.push({ clean, step, capRef, opRef });
+          }
+          for (let i = 0; i < ready.length; i++) {
+            const item = ready[i];
+            const row = caps.withServerTime(item.clean, fsMod.serverTimestamp());
+            row.value = item.step.value;
+            tx.set(item.opRef, row);
+            tx.set(item.capRef, Object.assign({}, item.step.cap, {
+              updatedBy: uid,
+              updatedAtServer: fsMod.serverTimestamp(),
+            }));
+          }
+        });
+        return;
+      } catch (err) {
+        const failure = /** @type {{ code?: string, moveRefused?: string, timeout?: boolean }} */ (err);
+        if (failure && failure.code === 'already-exists') throw { code: 'already-exists' };
+        const code = failure && failure.code ? String(failure.code) : '';
+        if (failure && (failure.timeout || code === 'unavailable' || code === 'deadline-exceeded' || code === 'aborted')) throw err;
+        const denied = code === 'permission-denied' || !!(failure && failure.moveRefused);
+        if (!denied) throw err;
+        let changed = false;
+        for (let i = 0; i < list.length; i++) {
+          const purchaseId = /** @type {string} */ (list[i].purchaseId);
+          const now = capView(await fsMod.getDocFromServer(fsMod.doc(fdb, caps.MOVE_CAP_COLLECTION, purchaseId)));
+          if (caps.capChanged(attemptReads[i] || { exists: false, lastOpId: null }, now)) changed = true;
+        }
+        if (changed) {
+          if (attempt === tries) throw { code: 'aborted' };
+          continue;
+        }
+        if (failure && failure.moveRefused) throw { client: true, moveRefused: failure.moveRefused };
+        throw err;
+      }
+    }
+  }
+  /**
+   * Fresh rows for one return unit. Does not write the store and does not move the watermark.
+   * @param {{ kind: 'create' | 'reverse', ids: readonly string[], typed: boolean, groupId: string | null, rows?: readonly SyncDoc[] }} unit
+   * @returns {Promise<{ ok: true, rows: SyncDoc[], pulled: true } | { ok: false, code?: string, transient?: boolean }>}
+   */
+  async function recomputeUnit(unit) {
+    const host = /** @type {{ MaterialSupply?: MaterialSupplyApi }} */ (/** @type {unknown} */ (globalThis));
+    const ms = host.MaterialSupply;
+    if (!ms || typeof ms.buildContractorReturn !== 'function') return { ok: false, transient: true };
+    const user = get(K.sessionUser);
+    if (!user) return { ok: false, transient: true };
+    /** @param {ReadSpec} spec */
+    const readSpec = async spec => {
+      if (spec.id) {
+        const snap = await fsMod.getDocFromServer(fsMod.doc(fdb, spec.collection, spec.id));
+        return snap.exists() ? [snap.data()] : [];
+      }
+      const col = fsMod.collection(fdb, spec.collection);
+      const clauses = (spec.where || []).map(/** @param {readonly [string, '<' | '<=' | '==' | '!=' | '>=' | '>' | 'array-contains' | 'in' | 'array-contains-any' | 'not-in', unknown]} binding */ ([field, op, value]) => fsMod.where(
+        field, op, field === 'createdAtServer' ? fsMod.Timestamp.fromMillis(value) : value));
+      const src = clauses.length ? fsMod.query(col, ...clauses) : col;
+      const snap = await fsMod.getDocsFromServer(src);
+      return snap.docs.map(/** @param {{ data(): SyncDoc }} d */ d => d.data());
+    };
+    /** @type {SyncDoc[]} */
+    let serverMoves = [];
+    /** @type {SyncDoc[]} */
+    let serverTxns = [];
+    try {
+      const pulledMoves = await S.pullMaterialMoves({ user, since: null, read: readSpec });
+      if (pulledMoves && pulledMoves.materialMoves) serverMoves = pulledMoves.materialMoves;
+      const accounts = await S.pullAccounts({ user, since: null, read: readSpec });
+      if (accounts && accounts.accountTxns) serverTxns = accounts.accountTxns;
+    } catch (err) {
+      if (isDeadAuth(/** @type {SyncFailure} */ (err))) throw err;
+      return { ok: false, transient: true };
+    }
+    const mergedMoves = S.mergeAttributionRows(serverMoves, get(K.materialMoves, []) || []);
+    const mergedTxns = S.mergeAttributionRows(serverTxns, get(K.accountTxns, []) || []);
+    /** @type {Set<string>} */
+    const exclude = new Set(unit && unit.ids ? unit.ids : []);
+    const groupId = unit && unit.groupId;
+    const moves = mergedMoves.filter(row => {
+      if (!row || !row.id) return false;
+      if (exclude.has(row.id)) return false;
+      if (groupId && row.groupId === groupId) return false;
+      return true;
+    });
+    const sample = unit && unit.rows && unit.rows[0];
+    if (!sample) return { ok: false, code: 'qty' };
+    const agreements = /** @type {SyncDoc[]} */ (get(K.agreements, []) || []);
+    const stored = agreements.find(row => row && row.id === sample.agreementId);
+    const agreement = stored || {
+      id: sample.agreementId,
+      method: 'unit',
+      materials: sample.deduct === true ? 'withMaterials' : 'laborOnly',
+      unitName: sample.unit,
+      partyId: sample.partyId,
+      projectId: sample.projectId,
+    };
+    const q = typeof sample.groupQty === 'number' ? sample.groupQty : (typeof sample.qty === 'number' ? sample.qty : undefined);
+    const entered = typeof sample.enteredPurchaseId === 'string' ? sample.enteredPurchaseId : sample.purchaseId;
+    const formId = (unit && unit.groupId) || (typeof sample.groupId === 'string' ? sample.groupId : '') || /** @type {string} */ (sample.id);
+    const built = ms.buildContractorReturn({
+      agreement,
+      purchases: (/** @type {SyncDoc[]} */ (get(K.entries, []) || [])).filter(row => row && row.entryType === 'materials'),
+      moves: /** @type {MaterialMove[]} */ (/** @type {unknown} */ (moves)),
+      txns: /** @type {FoldDoc[]} */ (/** @type {unknown} */ (mergedTxns)),
+      syncErrors: get(K.syncErrors, {}) || {},
+      q,
+      txnDate: typeof sample.txnDate === 'string' ? sample.txnDate : undefined,
+      id: formId,
+      enteredPurchaseId: typeof entered === 'string' ? entered : undefined,
+      createdAtDevice: typeof sample.createdAtDevice === 'number' ? sample.createdAtDevice : undefined,
+      createdBy: sample.createdBy,
+      createdByName: sample.createdByName,
+      deviceId: sample.deviceId,
+      note: sample.note,
+    });
+    if (!built.ok) return { ok: false, code: /** @type {{ codes: SupplyCode[] }} */ (built).codes[0] };
+    /** @type {SyncDoc[]} */
+    let shaped = built.rows.map(row => /** @type {SyncDoc} */ (/** @type {unknown} */ (row)));
+    if (unit && unit.typed === false && shaped.length === 1) {
+      const only = Object.assign({}, shaped[0]);
+      only.groupId = formId;
+      only.groupSize = 1;
+      only.groupQty = q;
+      only.id = formId;
+      shaped = [only];
+    }
+    return { ok: true, rows: shaped, pulled: true };
+  }
   return {
-    auth, db: fdb,
+    auth, db: fdb, writeMoveGroup, recomputeUnit,
     /** @param {string} email @param {string} password */
     signIn: (email, password) => authMod.signInWithEmailAndPassword(auth, email, password),
     signOut: () => authMod.signOut(auth),
@@ -1043,10 +1232,56 @@ function flushRemote(opts) {
   return run;
 }
 /**
- * Adopted account rows and both loser maps land before either applyFlush.
- * @param {{ adopted?: { id: string, remote: SyncDoc }[], parked?: string[], slotLosers?: { key: string, doc: SyncDoc }[], linkRefusals?: { localId: string, doc: SyncDoc }[] } | null | undefined} result
+ * Replace one return unit in the local store and the outbox, and note a placement change.
+ * @param {readonly SyncDoc[] | null | undefined} rows
+ * @param {readonly string[] | null | undefined} droppedIds
+ * @param {{ placementChanged?: boolean, unitId?: string } | null | undefined} meta
  */
-function commitAccountFlush(result) {
+function persistMoveUnit(rows, droppedIds, meta) {
+  /** @type {Set<string>} */
+  const drop = new Set(droppedIds || []);
+  /** @type {Map<string, SyncDoc>} */
+  const map = new Map();
+  (get(K.materialMoves, []) || []).forEach(/** @param {SyncDoc} row */ row => {
+    if (row && row.id && !drop.has(row.id)) map.set(row.id, row);
+  });
+  (rows || []).forEach(row => { if (row && row.id && !drop.has(row.id)) map.set(row.id, row); });
+  set(K.materialMoves, Array.from(map.values()));
+  /** @type {string[]} */
+  let out = (get(K.outbox, []) || []).filter(/** @param {string} id */ id => !drop.has(id));
+  /** @type {Set<string>} */
+  const have = new Set(out);
+  (rows || []).forEach(row => {
+    if (row && row.id && !have.has(row.id)) { out.push(row.id); have.add(row.id); }
+  });
+  set(K.outbox, out);
+  if (meta && meta.placementChanged && meta.unitId) {
+    const side = Object.assign({}, get('placementChanged', {}) || {});
+    side[meta.unitId] = true;
+    set('placementChanged', side);
+  }
+}
+
+  /**
+   * Keep the outbox consistent with a unit the flush already persisted.
+   * @param {{ synced?: readonly string[], kept?: readonly string[], failed?: readonly { id?: string }[], moveDropped?: readonly string[], moveReplaced?: readonly { id?: string }[] }} result
+   */
+  function applyMoveFlush(result) {
+    const next = SyncStatus.applyFlush(get(K.outbox, []), get(K.syncErrors, {}), result);
+    /** @type {Set<string>} */
+    const dropped = new Set(result.moveDropped || []);
+    /** @type {Set<string>} */
+    const synced = new Set(result.synced || []);
+    next.outbox = next.outbox.filter(/** @param {string} id */ id => !dropped.has(id) && !synced.has(id));
+    set(K.outbox, next.outbox);
+    set(K.syncErrors, next.errors);
+  }
+
+  /**
+   * Adopted account rows and both loser maps land before either applyFlush.
+   * @param {{ adopted?: { id: string, remote: SyncDoc }[], parked?: string[], slotLosers?: { key: string, doc: SyncDoc }[], linkRefusals?: { localId: string, doc: SyncDoc }[] } | null | undefined} result
+   */
+  function commitAccountFlush(result) {
   if (!result) return;
   const adoptedRows = result.adopted || [];
   const parkedIds = result.parked || [];
@@ -1252,6 +1487,10 @@ async function performFlush(token, run) {
         exists: local => fb.exists(local),
         projectProbe: local => readProjectProbe(String((local && local.projectId) || ''), fb),
         readDependency: id => fb.readDependency(id),
+        writeGroup: (rows, kind) => fb.writeMoveGroup(rows, kind),
+        recomputeUnit: unit => fb.recomputeUnit(unit),
+        persistUnit: (rows, dropped, meta) => persistMoveUnit(rows, dropped, meta),
+        syncErrors: get(K.syncErrors, {}) || {},
         mintId: () => {
           const mint = /** @type {{ uuid?: () => string }} */ (globalThis).uuid;
           return typeof mint === 'function' ? mint() : '';
@@ -1279,11 +1518,7 @@ async function performFlush(token, run) {
             result.failed = [];
             result.synced = result.synced || [];
             keptIds = result.kept;
-            if (window.SyncStatus) {
-              const next = SyncStatus.applyFlush(get(K.outbox, []), get(K.syncErrors, {}), result);
-              set(K.outbox, next.outbox);
-              set(K.syncErrors, next.errors);
-            }
+            if (window.SyncStatus) applyMoveFlush(result);
             await holdSession(!again ? MISSING_PROFILE_MSG : SUSPENDED_MSG);
             return;
           }
@@ -1298,11 +1533,8 @@ async function performFlush(token, run) {
         const map = new Map(result.adopted.map(row => [row.id, row.remote]));
         set(K.entries, get(K.entries, []).map(/** @param {SyncDoc} entry */ entry => map.has(/** @type {string} */ (entry.id)) ? adoptEntry(entry, map.get(/** @type {string} */ (entry.id))) : entry));
       }
-      if (window.SyncStatus) {
-        const next = SyncStatus.applyFlush(get(K.outbox, []), get(K.syncErrors, {}), result);
-        set(K.outbox, next.outbox);
-        set(K.syncErrors, next.errors);
-      } else set(K.outbox, get(K.outbox, []).filter(/** @param {string} id */ id => !(result.synced || []).includes(id) && !(result.failed || []).some(row => row && row.id === id)));
+      if (window.SyncStatus) applyMoveFlush(result);
+      else set(K.outbox, get(K.outbox, []).filter(/** @param {string} id */ id => !(result.synced || []).includes(id) && !(result.failed || []).some(row => row && row.id === id) && !(result.moveDropped || []).includes(id)));
       if ((result.kept || []).length) syncNotice = SEND_RETRY;
       else if (!(result.failed || []).length) syncNotice = '';
       // The reversal race adopts the server row and clears the outbox here.

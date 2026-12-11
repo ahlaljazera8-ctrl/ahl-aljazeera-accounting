@@ -796,6 +796,484 @@
     return due - balancesWithSupply(txns, supply, { projectId, syncErrors: errors || null }).supplyDeducted;
   }
 
+  const SUPPLY_REFUSALS = ['noType', 'notUnit', 'noQty', 'nothingLeft', 'overPurchase', 'purchaseReversed', 'purchaseMissing'];
+
+  /**
+   * Trim, lower-case, then fold alef, yeh and Arabic diacritics.
+   * Teh marbuta stays as written.
+   * @param {unknown} value
+   * @returns {string}
+   */
+  function foldDescription(value) {
+    let text = value == null ? '' : String(value);
+    text = text.trim().toLowerCase();
+    text = text.replace(/[\u0622\u0623\u0625\u0671]/g, '\u0627');
+    text = text.replace(/[\u0649\u0626]/g, '\u064A');
+    text = text.replace(/[\u064B-\u0652\u0670]/g, '');
+    return text;
+  }
+
+  /**
+   * @param {object | null | undefined} agreement
+   * @returns {boolean}
+   */
+  function materialsTyped(agreement) {
+    const materials = agreement && /** @type {{ materials?: unknown }} */ (agreement).materials;
+    return materials === 'laborOnly' || materials === 'withMaterials';
+  }
+
+  /**
+   * @param {object | null | undefined} agreement
+   * @returns {boolean}
+   */
+  function agreementIsUnit(agreement) {
+    return !!(agreement && /** @type {{ method?: string }} */ (agreement).method === 'unit');
+  }
+
+  /**
+   * @param {readonly string[]} hits
+   * @param {readonly string[]} order
+   * @returns {string[]}
+   */
+  function orderedCodes(hits, order) {
+    /** @type {string[]} */
+    const out = [];
+    const set = new Set(hits);
+    for (const code of order) if (set.has(code)) out.push(code);
+    for (const code of hits) if (!out.includes(code)) out.push(code);
+    return out;
+  }
+
+  /**
+   * @param {readonly object[] | null | undefined} rows
+   * @param {Readonly<Record<string, unknown>> | null | undefined} syncErrors
+   * @returns {object[]}
+   */
+  function unreversedRows(rows, syncErrors) {
+    const list = Array.isArray(rows) ? rows : [];
+    const errors = syncErrors && typeof syncErrors === 'object' ? syncErrors : {};
+    /** @type {Set<string>} */
+    const reversed = new Set();
+    /** @type {object[]} */
+    const kept = [];
+    for (const row of list) {
+      if (!row || typeof row !== 'object') continue;
+      const id = /** @type {{ id?: unknown }} */ (row).id;
+      if (typeof id === 'string' && Object.hasOwn(errors, id)) continue;
+      kept.push(row);
+    }
+    for (const row of kept) {
+      const rev = /** @type {{ reversesId?: unknown, reversesEntryId?: unknown, id?: unknown, isReversal?: unknown }} */ (row);
+      if (typeof rev.reversesId === 'string' && rev.reversesId) reversed.add(rev.reversesId);
+      if (rev.isReversal === true && typeof rev.reversesEntryId === 'string' && rev.reversesEntryId) reversed.add(rev.reversesEntryId);
+      if (typeof rev.id === 'string' && rev.id.startsWith('rev_')) reversed.add(rev.id.slice(4));
+    }
+    return kept.filter(row => {
+      const id = /** @type {{ id?: unknown }} */ (row).id;
+      return !(typeof id === 'string' && reversed.has(id));
+    });
+  }
+
+  /**
+   * @param {string} purchaseId
+   * @param {readonly object[] | null | undefined} purchases
+   * @param {Readonly<Record<string, unknown>> | null | undefined} syncErrors
+   * @returns {number}
+   */
+  function vendorReturnQty(purchaseId, purchases, syncErrors) {
+    let qty = 0;
+    for (const row of unreversedRows(purchases, syncErrors)) {
+      const item = /** @type {{ returnsEntryId?: unknown, entryType?: unknown, returnQty?: unknown, isReversal?: unknown }} */ (row);
+      if (item.isReversal === true) continue;
+      if (item.returnsEntryId !== purchaseId) continue;
+      if (item.entryType !== 'materialReturn') continue;
+      if (typeof item.returnQty === 'number' && Number.isSafeInteger(item.returnQty) && item.returnQty > 0) qty += item.returnQty;
+    }
+    return qty;
+  }
+
+  /**
+   * Net still out on one purchase, from rows only. Live means not reversed and not refused.
+   * @param {string} purchaseId
+   * @param {readonly MaterialMove[] | null | undefined} moves
+   * @param {Readonly<Record<string, unknown>> | null | undefined} syncErrors
+   * @returns {{ supplied: number, returned: number }}
+   */
+  function purchaseLiveQty(purchaseId, moves, syncErrors) {
+    let supplied = 0;
+    let returned = 0;
+    for (const row of /** @type {MaterialMove[]} */ (unreversedRows(moves, syncErrors))) {
+      if (row.purchaseId !== purchaseId) continue;
+      if (row.move !== 'supply' && row.move !== 'return') continue;
+      if (typeof row.reversesId === 'string' && row.reversesId) continue;
+      if (!isSafeInt(row.qty, 1, MAX_QTY)) continue;
+      if (row.move === 'supply') supplied += row.qty;
+      else returned += row.qty;
+    }
+    return { supplied, returned };
+  }
+
+  /**
+   * @param {object | null | undefined} purchase
+   * @param {readonly object[] | null | undefined} purchases
+   * @returns {boolean}
+   */
+  function purchaseIsReversed(purchase, purchases) {
+    if (!purchase) return false;
+    const row = /** @type {{ id?: unknown, isReversal?: unknown }} */ (purchase);
+    if (row.isReversal === true) return true;
+    if (typeof row.id !== 'string' || !row.id) return false;
+    const list = Array.isArray(purchases) ? purchases : [];
+    for (const item of list) {
+      if (!item) continue;
+      const rev = /** @type {{ id?: unknown, isReversal?: unknown, reversesEntryId?: unknown }} */ (item);
+      if (rev.id === 'rev_' + row.id) return true;
+      if (rev.isReversal === true && rev.reversesEntryId === row.id) return true;
+    }
+    return false;
+  }
+
+  /**
+   * @param {object | null | undefined} purchase
+   * @returns {boolean}
+   */
+  function purchaseHasQty(purchase) {
+    if (!purchase) return false;
+    const row = /** @type {{ qty?: unknown, unit?: unknown, entryType?: unknown }} */ (purchase);
+    if (row.entryType && row.entryType !== 'materials') return false;
+    return isSafeInt(/** @type {number} */ (row.qty), 1, MAX_QTY) && typeof row.unit === 'string' && row.unit.length > 0 && row.unit.length <= 40;
+  }
+
+  /**
+   * @param {SupplyBuildInput | null | undefined} input
+   * @returns {string[]}
+   */
+  function supplyRefusalCodes(input) {
+    const agreement = input && input.agreement;
+    const purchase = input && input.purchase;
+    const moves = input && input.moves;
+    const purchases = input && input.purchases;
+    const syncErrors = input && input.syncErrors;
+    const qty = input && input.qty;
+    /** @type {string[]} */
+    const hits = [];
+    if (!materialsTyped(agreement)) hits.push('noType');
+    if (!agreementIsUnit(agreement)) hits.push('notUnit');
+    if (!purchase) hits.push('purchaseMissing');
+    else if (!purchaseHasQty(purchase)) hits.push('noQty');
+    if (purchase && purchaseIsReversed(purchase, purchases)) hits.push('purchaseReversed');
+    if (purchase && purchaseHasQty(purchase) && !purchaseIsReversed(purchase, purchases)) {
+      const basis = purchaseBasis(purchase);
+      const live = purchaseLiveQty(/** @type {{ id?: string }} */ (purchase).id || '', moves, syncErrors);
+      const vendor = vendorReturnQty(/** @type {{ id?: string }} */ (purchase).id || '', purchases, syncErrors);
+      const left = basis.N0 - vendor - live.supplied + live.returned;
+      if (left <= 0) hits.push('nothingLeft');
+      else if (typeof qty === 'number' && qty > left) hits.push('overPurchase');
+    }
+    return orderedCodes(hits, SUPPLY_REFUSALS);
+  }
+
+  /**
+   * @param {SupplyBuildInput | null | undefined} input
+   * @returns {string[]}
+   */
+  function supplyWarningCodes(input) {
+    /** @type {string[]} */
+    const warnings = [];
+    const agreement = input && input.agreement;
+    const purchase = input && input.purchase;
+    const unitName = agreement && /** @type {{ unitName?: string }} */ (agreement).unitName;
+    const unit = purchase && /** @type {{ unit?: string }} */ (purchase).unit;
+    if (typeof unitName === 'string' && typeof unit === 'string' && unitName !== unit) warnings.push('unitMismatch');
+    const moves = input && input.moves;
+    const syncErrors = input && input.syncErrors;
+    const agreementId = agreement && /** @type {{ id?: string }} */ (agreement).id;
+    const qty = input && input.qty;
+    const txnDate = input && input.txnDate;
+    const purchaseId = purchase && /** @type {{ id?: string }} */ (purchase).id;
+    if (typeof agreementId === 'string' && typeof unit === 'string' && typeof purchaseId === 'string') {
+      const live = liveMoves(moves, { agreementId, unit, syncErrors });
+      for (const row of live) {
+        if (row.move !== 'supply') continue;
+        if (row.purchaseId === purchaseId && row.qty === qty && row.txnDate === txnDate) {
+          warnings.push('maybeDuplicate');
+          break;
+        }
+      }
+      const folded = foldDescription(/** @type {{ description?: unknown }} */ (purchase).description);
+      for (const row of live) {
+        if (row.move !== 'supply') continue;
+        const source = purchasesOf(input).find(item => item && /** @type {{ id?: string }} */ (item).id === row.purchaseId);
+        const text = foldDescription(source && /** @type {{ description?: unknown }} */ (source).description);
+        if (text !== folded) {
+          warnings.push('otherMaterial');
+          break;
+        }
+      }
+    }
+    return warnings;
+  }
+
+  /**
+   * @param {SupplyBuildInput | null | undefined} input
+   * @returns {readonly object[]}
+   */
+  function purchasesOf(input) {
+    const list = input && input.purchases;
+    return Array.isArray(list) ? list : [];
+  }
+
+  /**
+   * @param {object} header
+   * @param {MaterialMove} row
+   */
+  function stampHeader(header, row) {
+    const createdBy = /** @type {{ createdBy?: unknown }} */ (header).createdBy;
+    const deviceId = /** @type {{ deviceId?: unknown }} */ (header).deviceId;
+    const createdByName = /** @type {{ createdByName?: unknown }} */ (header).createdByName;
+    const createdAtDevice = /** @type {{ createdAtDevice?: unknown }} */ (header).createdAtDevice;
+    if (typeof createdBy === 'string') row.createdBy = createdBy;
+    if (typeof deviceId === 'string') row.deviceId = deviceId;
+    if (typeof createdByName === 'string' && createdByName) row.createdByName = createdByName;
+    if (typeof createdAtDevice === 'number') row.createdAtDevice = createdAtDevice;
+  }
+
+  /**
+   * @param {SupplyBuildInput | null | undefined} input
+   * @returns {SupplyBuildResult}
+   */
+  function buildSupply(input) {
+    const codes = supplyRefusalCodes(input);
+    if (codes.length) return { ok: false, codes: /** @type {SupplyCode[]} */ (codes) };
+    const agreement = /** @type {{ id: string, partyId?: string, projectId?: string, materials?: string, unitName?: string }} */ (input && input.agreement);
+    const purchase = /** @type {{ id: string, unit?: string, qty?: number, amount?: number }} */ (input && input.purchase);
+    const qty = /** @type {number} */ (input && input.qty);
+    const live = purchaseLiveQty(purchase.id, input && input.moves, input && input.syncErrors);
+    const out = live.supplied - live.returned;
+    const basis = purchaseBasis(purchase);
+    const priced = previewValue(out, qty, basis.A0, basis.N0);
+    /** @type {MaterialMove} */
+    const row = {
+      id: /** @type {string} */ (input && input.id),
+      docType: 'materialMove',
+      move: 'supply',
+      agreementId: agreement.id,
+      partyId: agreement.partyId || '',
+      projectId: agreement.projectId || '',
+      purchaseId: purchase.id,
+      qty,
+      unit: /** @type {string} */ (purchase.unit),
+      value: priced.errors.length ? 0 : priced.value,
+      deduct: agreement.materials === 'withMaterials',
+      txnDate: /** @type {string} */ (input && input.txnDate),
+      createdAtServer: null,
+    };
+    stampHeader(input || {}, row);
+    return { ok: true, row, warnings: /** @type {SupplyCode[]} */ (supplyWarningCodes(input)) };
+  }
+
+  /**
+   * @param {ReturnBuildInput | null | undefined} input
+   * @returns {ReturnBuildResult}
+   */
+  function buildContractorReturn(input) {
+    /** @type {string[]} */
+    const early = [];
+    if (!materialsTyped(input && input.agreement)) early.push('noType');
+    if (!agreementIsUnit(input && input.agreement)) early.push('notUnit');
+    if (early.length || !input) return { ok: false, codes: /** @type {SupplyCode[]} */ (orderedCodes(early.length ? early : ['noType'], ['noType', 'notUnit'])) };
+    const agreement = /** @type {{ id: string, partyId?: string, projectId?: string, materials?: string, unitName?: string }} */ (input && input.agreement);
+    const Accounts = accountsAtCall();
+    const txns = input && input.txns;
+    const index = Accounts && typeof Accounts.rowIndex === 'function'
+      ? Accounts.rowIndex(txns || [], input && input.syncErrors)
+      : null;
+    const txnDate = input && typeof input.txnDate === 'string' ? input.txnDate : undefined;
+    const enteredId = input && typeof input.enteredPurchaseId === 'string' ? input.enteredPurchaseId : undefined;
+    const E = executedQty(txns, index, agreement, txnDate);
+    const placed = attributeReturn({
+      moves: input && input.moves,
+      agreementId: agreement.id,
+      unit: agreement.unitName,
+      E,
+      q: input && typeof input.q === 'number' ? input.q : undefined,
+      asOf: txnDate,
+      enteredPurchaseId: enteredId,
+      basisOf: basisOfPurchases(/** @type {readonly LedgerEntry[] | null | undefined} */ (input && input.purchases)),
+      syncErrors: input && input.syncErrors,
+    });
+    if (!placed.ok) return { ok: false, codes: /** @type {SupplyCode[]} */ (placed.errors.slice()) };
+    const formId = /** @type {string} */ (input && input.id);
+    const n = placed.children.length;
+    const grouped = n >= 2;
+    const purchases = Array.isArray(input.purchases) ? input.purchases : [];
+    /** @type {MaterialMove[]} */
+    const rows = [];
+    for (let i = 0; i < n; i++) {
+      const child = placed.children[i];
+      const target = purchases.find(item => item && /** @type {{ id?: string }} */ (item).id === child.purchaseId);
+      const id = i === 0 ? formId : formId + '_' + (i + 1);
+      /** @type {MaterialMove} */
+      const row = {
+        id,
+        docType: 'materialMove',
+        move: 'return',
+        agreementId: agreement.id,
+        partyId: agreement.partyId || '',
+        projectId: agreement.projectId || '',
+        purchaseId: child.purchaseId,
+        qty: child.qty,
+        unit: target && typeof /** @type {{ unit?: unknown }} */ (target).unit === 'string'
+          ? /** @type {string} */ (/** @type {{ unit?: string }} */ (target).unit)
+          : '',
+        value: child.value,
+        deduct: agreement.materials === 'withMaterials',
+        txnDate: /** @type {string} */ (input && input.txnDate),
+        createdAtServer: null,
+      };
+      stampHeader(input || {}, row);
+      const note = input && input.note;
+      if (typeof note === 'string' && note.length <= 500) row.note = note;
+      const entered = input && input.enteredPurchaseId;
+      if (typeof entered === 'string' && entered !== child.purchaseId) row.enteredPurchaseId = entered;
+      if (grouped) {
+        row.groupId = formId;
+        row.groupSize = n;
+        row.groupQty = /** @type {number} */ (input && input.q);
+      }
+      rows.push(row);
+    }
+    return {
+      ok: true,
+      rows,
+      placedElsewhere: placed.placedElsewhere,
+      warnings: /** @type {SupplyCode[]} */ ([]),
+    };
+  }
+
+  /**
+   * @param {readonly MaterialMove[] | null | undefined} moves
+   * @param {MaterialMove} supply
+   * @param {Readonly<Record<string, unknown>> | null | undefined} syncErrors
+   * @param {readonly FoldDoc[] | null | undefined} txns
+   * @param {{ id?: string, method?: string, unitName?: string, partyId?: string, projectId?: string } | null | undefined} agreement
+   * @returns {boolean}
+   */
+  function supplyReached(moves, supply, syncErrors, txns, agreement) {
+    const live = liveMoves(moves, { agreementId: supply.agreementId, unit: supply.unit, syncErrors });
+    for (const row of live) {
+      if (row.id === supply.id) continue;
+      if (compareMoves(supply, row) < 0) return true;
+    }
+    const replay = replayQueue(live);
+    let ahead = 0;
+    for (const lot of replay.lots) {
+      if (lot.id === supply.id) break;
+      ahead += lot.qty;
+    }
+    const Accounts = accountsAtCall();
+    const index = Accounts && typeof Accounts.rowIndex === 'function' ? Accounts.rowIndex(txns || [], syncErrors) : null;
+    const E = executedQty(txns, index, agreement);
+    return E > ahead;
+  }
+
+  /**
+   * @param {MaterialMove} original
+   * @param {MoveReversalInput} input
+   * @returns {MaterialMove}
+   */
+  function reversalRow(original, input) {
+    /** @type {MaterialMove} */
+    const row = {
+      id: 'rev_' + original.id,
+      docType: 'materialMove',
+      move: original.move,
+      agreementId: original.agreementId,
+      purchaseId: original.purchaseId,
+      qty: original.qty,
+      unit: original.unit,
+      value: original.value,
+      deduct: original.deduct === true,
+      txnDate: original.txnDate,
+      createdAtServer: null,
+      reversesId: original.id,
+      reversalReason: /** @type {string} */ (input.reversalReason),
+    };
+    if (typeof original.partyId === 'string') row.partyId = original.partyId;
+    if (typeof original.projectId === 'string') row.projectId = original.projectId;
+    if (typeof original.enteredPurchaseId === 'string') row.enteredPurchaseId = original.enteredPurchaseId;
+    if (typeof original.groupId === 'string') row.groupId = original.groupId;
+    if (typeof original.groupSize === 'number') row.groupSize = original.groupSize;
+    if (typeof original.groupQty === 'number') row.groupQty = original.groupQty;
+    if (typeof original.note === 'string') row.note = original.note;
+    stampHeader(input, row);
+    return row;
+  }
+
+  /**
+   * @param {MoveReversalInput | null | undefined} input
+   * @returns {{ ok: true, rows: MaterialMove[] } | { ok: false, codes: SupplyCode[] }}
+   */
+  function buildMoveReversal(input) {
+    const source = input && input.rows;
+    const rows = Array.isArray(source) ? source.filter(row => row && typeof row.id === 'string') : [];
+    if (!rows.length) return { ok: false, codes: ['laterMoves'] };
+    const reason = input && input.reversalReason;
+    if (typeof reason !== 'string' || reason.length < 1 || reason.length > 500) return { ok: false, codes: ['laterMoves'] };
+    const head = rows[0];
+    if (head.move === 'supply' && supplyReached(input && input.moves, head, input && input.syncErrors, input && input.txns, input && input.agreement)) {
+      return { ok: false, codes: ['laterMoves'] };
+    }
+    return { ok: true, rows: rows.map(row => reversalRow(row, /** @type {MoveReversalInput} */ (input))) };
+  }
+
+  /**
+   * @param {SupplyWarningInput | null | undefined} input
+   * @returns {SupplyCode[]}
+   */
+  function supplyWarnings(input) {
+    const agreement = input && input.agreement;
+    const position = supplyPosition({
+      moves: input && input.moves,
+      agreement,
+      unit: agreement && typeof agreement.unitName === 'string' ? agreement.unitName : undefined,
+      executed: input && typeof input.executed === 'number'
+        ? input.executed
+        : executedQty(input && input.txns ? input.txns : [], (function () {
+          const Accounts = accountsAtCall();
+          const txns = input && input.txns ? input.txns : [];
+          return Accounts && typeof Accounts.rowIndex === 'function' ? Accounts.rowIndex(txns, input && input.syncErrors) : null;
+        })(), agreement, input && typeof input.asOf === 'string' ? input.asOf : undefined),
+      basisOf: input && input.basisOf,
+      asOf: input && typeof input.asOf === 'string' ? input.asOf : undefined,
+      syncErrors: input && input.syncErrors,
+    });
+    /** @type {string[]} */
+    const codes = [];
+    if (position.excessQty > 0) codes.push('excess');
+    if (position.unplaced.length > 0) codes.push('unplaced');
+    if (position.roundLineExceeded === true) codes.push('roundLine');
+    if (position.hasPending) codes.push('notFinal');
+    const purchase = input && input.purchase;
+    if (agreement && purchase && typeof agreement.unitName === 'string' && typeof purchase.unit === 'string' && agreement.unitName !== purchase.unit) {
+      codes.push('unitMismatch');
+    }
+    const qty = input && input.qty;
+    const warnDate = input && input.txnDate;
+    const purchaseId = purchase && purchase.id;
+    const purchaseUnit = purchase && purchase.unit;
+    if (typeof purchaseId === 'string' && agreement && typeof agreement.id === 'string' && typeof purchaseUnit === 'string') {
+      const live = liveMoves(input && input.moves, { agreementId: agreement.id, unit: purchaseUnit, syncErrors: input && input.syncErrors });
+      for (const row of live) {
+        if (row.move === 'supply' && row.purchaseId === purchaseId && row.qty === qty && row.txnDate === warnDate) {
+          codes.push('maybeDuplicate');
+          break;
+        }
+      }
+    }
+    return /** @type {SupplyCode[]} */ (codes);
+  }
+
   return {
     ROUND_LINE,
     MAX_AMOUNT,
@@ -813,5 +1291,9 @@
     attributeReturn,
     balancesWithSupply,
     projectDueWithSupply,
+    buildSupply,
+    buildContractorReturn,
+    buildMoveReversal,
+    supplyWarnings,
   };
 });

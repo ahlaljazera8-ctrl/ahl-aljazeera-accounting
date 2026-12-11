@@ -137,6 +137,7 @@ function accountStores() {
     accountTxns: get(K.accountTxns, []),
     statementApprovals: get(K.statementApprovals, []),
     laborReviews: get(K.laborReviews, []),
+    materialMoves: get(K.materialMoves, []),
   };
 }
 /** @param {any} id */
@@ -168,6 +169,7 @@ function refusalDocs() {
   fromList(get(K.parties, []));
   fromList(get(K.statementApprovals, []));
   fromList(get(K.laborReviews, []));
+  fromList(get(K.materialMoves, []));
   const losers = get(K.slotLosers, {}) || {};
   Object.keys(losers).forEach(key => {
     rows.push({ id: key, doc: losers[key] || {}, message: typeof errors[key] === 'string' ? errors[key] : SyncStatus.CONFLICT });
