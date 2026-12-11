@@ -715,6 +715,52 @@
      * @param {readonly FoldDoc[]} cut
      * @returns {SupplyInputs | null}
      */
+    /**
+     * @param {readonly object[] | null | undefined} rows
+     * @param {string} day
+     * @param {boolean} scopeParty
+     * @returns {object[]}
+     */
+    const bookedRows = (rows, day, scopeParty) => {
+      /** @type {FoldDoc[]} */
+      const docs = [];
+      /** @type {Record<string, object>} */
+      const byId = {};
+      /** @type {object[]} */
+      const undated = [];
+      for (const raw of rows || []) {
+        const row = /** @type {{ id?: unknown, txnDate?: unknown, entryDate?: unknown, partyId?: unknown, projectId?: unknown, createdAtServer?: unknown, reversesId?: unknown }} */ (raw);
+        if (!row || typeof row.id !== 'string') continue;
+        const txnDate = typeof row.txnDate === 'string' ? row.txnDate : (typeof row.entryDate === 'string' ? row.entryDate : '');
+        const dated = DATE_RE.test(txnDate) || typeof row.createdAtServer === 'number';
+        if (!dated) { undated.push(row); continue; }
+        docs.push({
+          id: row.id,
+          txnDate,
+          partyId: typeof row.partyId === 'string' ? row.partyId : '',
+          projectId: typeof row.projectId === 'string' ? row.projectId : '',
+          createdAtServer: typeof row.createdAtServer === 'number' ? row.createdAtServer : null,
+          reversesId: typeof row.reversesId === 'string' ? row.reversesId : undefined,
+          kind: row.id.startsWith('rev_') ? 'rev' : undefined,
+        });
+        byId[row.id] = row;
+      }
+      /** @type {object[]} */
+      const out = [];
+      for (const doc of bookedBy(docs, day, ctx)) {
+        if (scopeParty) {
+          const scope = resolvedScope(doc, ctx, 0);
+          if (scope.partyId !== input.partyId) continue;
+          if (input.projectId && scope.projectId !== input.projectId) continue;
+        } else if (input.projectId && doc.projectId && doc.projectId !== input.projectId) {
+          continue;
+        }
+        const row = byId[doc.id];
+        if (row) out.push(row);
+      }
+      return undated.concat(out);
+    };
+    /** @param {readonly FoldDoc[]} cut */
     const cutSupply = cut => {
       if (!supply) return null;
       /** @type {MaterialMove[]} */
@@ -723,7 +769,12 @@
         const move = packed.byId[doc.id];
         if (move) kept.push(move);
       }
-      return { agreements: supply.agreements, moves: kept, purchases: supply.purchases };
+      const day = cut === beforeMoves ? sMinus : input.periodEnd;
+      return /** @type {SupplyInputs} */ ({
+        agreements: bookedRows(supply.agreements, day, true),
+        moves: kept,
+        purchases: bookedRows(supply.purchases, day, false),
+      });
     };
     const openingSupply = cutSupply(beforeMoves);
     const throughSupply = cutSupply(throughMoves);

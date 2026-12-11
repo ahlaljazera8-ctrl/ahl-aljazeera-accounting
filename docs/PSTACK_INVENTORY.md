@@ -93,7 +93,7 @@ These are the pstack skills that are not `principle-*`.
 
 ## For Ameer to decide
 
-No skill is waiting here.
+- W8: `createLeaf` does not check `agreement.materials`. A legacy unit agreement can still be supplied by a direct write. Hardening that leaf is a `firestore.rules` change and needs Ameer's approval. S6a refuses on the client with `noType`.
 
 ## Playbooks bundled in poteto-mode
 
@@ -1119,3 +1119,47 @@ Doubt for EA: `projectDueWithSupply` subtracts the full `supplyDeducted` and doe
 | `setup-pstack`                                       | Not touched. The row stays «ناقصة».                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `interrogate`                                        | Not applicable. `arena` is banned. The Architect review of plan r12 and the reviews of the S5 prompt are the reviews of the text.                                                                                                                                                                                                                                                                                                                                                             |
 | `arena`                                              | Not applicable. Banned in `AGENTS.md`.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+
+## Material supply S6a
+
+Statuses above stay as they are. This file does not say the app is pstack-compliant. `arena` stays banned. `setup-pstack` stays «ناقصة». `principle-never-block-on-the-human` stays «ناقصة». The 81-row counts above stay as they are. `public/sw.js` `VERSION` and `Ledger.APP_VERSION` move from `aj-p0-v109` to `aj-p0-v110` because `public/` changed. Nothing is deployed. `SUPPLY_ON` stays `false`. `WASTE_PCT` is not set. Do not merge. Do not deploy. S6b is not started.
+
+Ameer 2026-12-11 12:01 Baghdad (AGREEMENTS.md:280, verbatim): «ابدء ب s6». The earlier goes still bind: «بدون دمج أو نشر إلا بموافقتي» (AGREEMENTS.md, 2026-12-08 22:38) and Q-A5 «كل دمج بموافقتي ويّا الـ SHA». This block is S6a only: the write path and the group-aware flush. Client code only. No screen calls the builders. There is no rules change, no CSV change, no new Arabic string and no visible change. The merge needs a merge go that names the head SHA.
+
+`buildSupply`, `buildContractorReturn`, `buildMoveReversal` and `supplyWarnings` sit in `public/material-supply.js`. They return ASCII codes. `flushMoveGroup` in `public/sync.js` writes one return unit per `writeMoveGroup` transaction. Supplies and ungrouped reversals stay on `writeMoveCapped`.
+
+Doubt for EA: the group flush, the choice to recompute a typed single return, and a persisted group that recomputes to one child keeping `groupSize: 1`. These are not under «For Ameer to decide» and they are not counted in line 3.
+
+| Skill                                                | This pull request                                                                                                                             |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `feature`                                            | Pure row builders, the store lines, the group flush and `writeMoveGroup`. No form, no card, no log and no flag flip. `SUPPLY_ON` stays false. |
+| `architect`                                          | Plan r12 is the reviewed sketch. The S6 prompt reviews (r1, r2, r3) are applied. Q1-Q4 are recorded as choices, not a redesign.               |
+| `principle-prove-it-works`                           | New tests were red on main before the builders, except the named guards. The mutants are on the pull request.                                 |
+| `principle-boundary-discipline`                      | `noType` refuses a legacy agreement before a row is built. The rules gap stays, and S6-W8-gap documents it.                                   |
+| `principle-type-system-discipline`                   | `SupplyCode` and the build input types are in `types/checkjs.d.ts`.                                                                           |
+| `principle-model-the-domain`                         | `left` is purchase qty minus live vendor returns minus live supplied plus live contractor returns, from rows only.                            |
+| `principle-test-behavior-not-implementation`         | The tests assert codes, key sets, outbox results and counter qty.                                                                             |
+| `principle-encode-lessons-in-structure`              | One unit per transaction, at most three children, and `samePurchaseTwice` throws before a transaction opens.                                  |
+| `principle-make-operations-idempotent`               | Step 0 adopts a full group and does not recompute it. A partial group is parked and nothing is written.                                       |
+| `blast-radius`                                       | `accountStores`, `refusalDocs` and `parentPointers` gain the move. The version moves from `aj-p0-v109` to `aj-p0-v110`.                       |
+| `principle-fix-root-causes`                          | W8 is a client refusal. The rules change is listed for Ameer and is not written here.                                                         |
+| `principle-explain-the-number`                       | A return child value is `H0(out) - H0(out - q)`. The server replaces it at flush.                                                             |
+| `principle-attack-the-premise`                       | Not applicable. No failed gate is being retried.                                                                                              |
+| `principle-build-the-lever`                          | Not applicable. No new tool.                                                                                                                  |
+| `principle-exhaust-the-design-space`                 | Not applicable. The S6a split and the twelve scope decisions were pinned before code.                                                         |
+| `principle-experience-first`                         | Not applicable. No screen changes. S6b waits for the mockup pick.                                                                             |
+| `principle-fight-entropy`                            | Not applicable. No drive-by cleanup.                                                                                                          |
+| `principle-foundational-thinking`                    | Not applicable. The slice follows the reviewed sketch.                                                                                        |
+| `principle-guard-the-context-window`                 | Not applicable. One cloud agent, one pull request.                                                                                            |
+| `principle-laziness-protocol`                        | The forms, the card, the log, the Arabic strings, the CSV and the flag flip are not built.                                                    |
+| `principle-migrate-callers-then-delete-legacy-apis`  | Not applicable. `writeLocal` is unchanged. The one-row path stays.                                                                            |
+| `principle-minimize-reader-load`                     | Not applicable. No new Arabic word is added under `public/`.                                                                                  |
+| `principle-never-block-on-the-human`                 | Not touched. The row stays «ناقصة».                                                                                                           |
+| `principle-outcome-oriented-execution`               | Not applicable. The flag stays off, so the app does not write a move.                                                                         |
+| `principle-redesign-from-first-principles`           | Not applicable. The slice follows the reviewed sketch.                                                                                        |
+| `principle-separate-before-serializing-shared-state` | One unit is one transaction. Two children never share a purchase in that transaction.                                                         |
+| `principle-sequence-verifiable-units`                | Not applicable. One slice, one pull request. S6b is not started.                                                                              |
+| `principle-subtract-before-you-add`                  | Not applicable. No money figure on a screen changes.                                                                                          |
+| `setup-pstack`                                       | Not touched. The row stays «ناقصة».                                                                                                           |
+| `interrogate`                                        | Not applicable. `arena` is banned.                                                                                                            |
+| `arena`                                              | Not applicable. Banned in `AGENTS.md`.                                                                                                        |
