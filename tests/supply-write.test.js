@@ -618,6 +618,8 @@ test('S6-G1 a lost ack adopts both children and does not recompute', async () =>
   const server = {};
   rows.forEach(row => { server[row.id] = Object.assign({}, row, { value: 99, createdAtServer: 50, docType: 'materialMove' }); });
   const got = await runGroup(rows, { server });
+  assert.equal(typeof Sync.moveGroupOf, 'function');
+  assert.equal(Sync.moveGroupOf(rows[0]).kind, 'create');
   assert.equal(got.groups.length, 0);
   assert.equal(got.calls.includes('recomputeUnit'), false);
   assert.equal(got.result.failed.length, 0);
