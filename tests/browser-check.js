@@ -2523,7 +2523,47 @@ let chrome;
     const cells = line ? line.split(',') : [];
     return { text, advances: cells[2], spent: cells[4], remaining: cells[6], owed: cells[7], arabic: /[\\u0660-\\u0669\\u06F0-\\u06F9]/.test(csv) };
   })()`);
-  check('the summary row matches السلف and مجموع المصروف and مستحق للخلفة', summaryCard && summaryCard.text.includes('السلف') && summaryCard.text.includes('300,000') && summaryCard.text.includes('مجموع المصروف') && summaryCard.text.includes('335,000') && summaryCard.text.includes('مستحق للخلفة') && summaryCard.text.includes('35,000') && summaryCard.advances === '300000' && summaryCard.spent === '335000' && summaryCard.remaining === '0' && summaryCard.owed === '35000' && summaryCard.arabic === false);
+  check('the summary row matches إجمالي المستلم and مجموع المصروف and مستحق للخلفة', summaryCard && summaryCard.text.includes('إجمالي المستلم') && summaryCard.text.includes('300,000') && summaryCard.text.includes('مجموع المصروف') && summaryCard.text.includes('335,000') && summaryCard.text.includes('مستحق للخلفة') && summaryCard.text.includes('35,000') && summaryCard.advances === '300000' && summaryCard.spent === '335000' && summaryCard.remaining === '0' && summaryCard.owed === '35000' && summaryCard.arabic === false);
+  const diaCard = await ev(`(async () => {
+    const t = Date.now();
+    const prevPeople = get(K.foremen);
+    const prevMoves = get(K.foremanMoves);
+    const prevEntries = get(K.entries);
+    const person = { id:'fm-dia', docType:'foreman', name:'ضياء', note:'', projectId:'p-school', createdBy:'u-ameer', createdAtServer:t };
+    const advance = { id:'mv-dia-adv', docType:'foremanMove', foremanId:'fm-dia', kind:'advance', amount:520000, date:'2026-11-01', note:'', isReversal:false, createdAtDevice:t, createdAtServer:t, createdBy:'u-ameer', deviceId:'phone' };
+    const settle = { id:'mv-dia-set', docType:'foremanMove', foremanId:'fm-dia', kind:'settle', amount:2500000, date:'2026-11-02', note:'', isReversal:false, createdAtDevice:t, createdAtServer:t, createdBy:'u-ameer', deviceId:'phone' };
+    const spent = { id:'e-fm-dia', projectId:'p-school', direction:'expense', entryType:'materials', amount:2349500, currency:'IQD', entryDate:'2026-11-19', description:'مصروف', partyName:'', foremanId:'fm-dia', isReversal:false, createdAtDevice:t, createdAtServer:t, createdBy:'u-ameer', deviceId:'phone' };
+    function rows(root) {
+      return Array.from(root.querySelectorAll(':scope > .kv')).map(el => ((el.querySelector(':scope > span') || {}).textContent || '') + '|' + ((el.querySelector('b') || {}).textContent || ''));
+    }
+    function cardLines() {
+      const listCard = Array.from(document.querySelectorAll('#main a.card')).find(el => (el.innerText || '').includes('ضياء'));
+      const detailCard = document.querySelector('#main .card');
+      return { list: listCard ? rows(listCard) : [], detail: detailCard ? rows(detailCard) : [] };
+    }
+    try {
+      await set(K.foremen, (prevPeople || []).concat([person]));
+      await set(K.foremanMoves, (prevMoves || []).concat([advance, settle]));
+      await set(K.entries, (prevEntries || []).concat([spent]));
+      location.hash = '#foremen';
+      dispatchEvent(new HashChangeEvent('hashchange'));
+      const list = cardLines().list;
+      location.hash = '#foreman/fm-dia';
+      dispatchEvent(new HashChangeEvent('hashchange'));
+      const detail = cardLines().detail;
+      const fig = Ledger.foremanBalance('fm-dia', get(K.foremanMoves) || [], get(K.entries) || [], get(K.syncErrors) || {});
+      return { list, detail, held: fig.held, state: fig.state };
+    } finally {
+      await set(K.foremen, prevPeople);
+      await set(K.foremanMoves, prevMoves);
+      await set(K.entries, prevEntries);
+      location.hash = '#foremen';
+      dispatchEvent(new HashChangeEvent('hashchange'));
+    }
+  })()`);
+  await sleep(150);
+  const diaWanted = ['إجمالي المستلم|3,020,000 د.ع', 'مجموع المصروف|2,349,500 د.ع', 'المتبقي معه|670,500 د.ع'];
+  check('a settle move shows إجمالي المستلم on the list and the detail, and the lines reconcile', diaCard && diaCard.state === 'holding' && diaCard.held === 670500 && diaWanted.every((row, i) => diaCard.list[i] === row && diaCard.detail[i] === row) && diaCard.list.length === 3 && diaCard.detail.length === 3 && !diaCard.list.some(row => row.indexOf('مرتجع للشركة') === 0));
   const sharedFiles = await ev(`(async () => {
     let calls = 0;
     let names = [];

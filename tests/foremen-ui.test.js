@@ -418,7 +418,7 @@ test('foreman card includes prototype-named ids in advances, spent, and remainin
     const detail = views.foreman(BUILTIN_FOREMAN);
     const list = views.foremen();
     for (const html of [detail, list]) {
-      assertMoneyLine(html, 'السلف', 600);
+      assertMoneyLine(html, 'إجمالي المستلم', 600);
       assertMoneyLine(html, 'المتبقي معه', 600);
     }
     assert.equal(historyEntryCount(detail, 'السلف'), 6);
@@ -460,7 +460,7 @@ test('foreman card excludes prototype-named ids when they are own-key refusals',
     const detail = views.foreman(BUILTIN_FOREMAN);
     const list = views.foremen();
     for (const html of [detail, list]) {
-      assertMoneyLine(html, 'السلف', 100);
+      assertMoneyLine(html, 'إجمالي المستلم', 100);
       assertMoneyLine(html, 'المتبقي معه', 100);
     }
     assert.equal(historyEntryCount(detail, 'السلف'), 1);

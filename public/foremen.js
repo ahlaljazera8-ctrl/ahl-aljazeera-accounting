@@ -104,18 +104,35 @@
   }
 
   /**
+   * @typedef {{
+   *   fig: ForemanFigures,
+   *   advances: number,
+   *   settled: number,
+   *   returned: number,
+   *   spent: number,
+   *   cashBack: number,
+   * }} ForemanCardFigures
+   */
+
+  /**
    * @param {string} foremanId
    * @param {readonly ForemanMove[]} moveRows
    * @param {readonly LedgerEntry[]} entryRows
    * @param {Record<string, unknown>} errors
+   * @returns {ForemanCardFigures}
    */
   function figures(foremanId, moveRows, entryRows, errors) {
     const fig = Ledger.foremanBalance(foremanId, moveRows, entryRows, errors);
     let advances = 0;
+    let settled = 0;
+    let returned = 0;
     for (const move of moveRows) {
-      if (!move || !move.id || (Object.hasOwn(errors, move.id) && errors[move.id]) || move.foremanId !== foremanId || move.kind !== 'advance') continue;
+      if (!move || !move.id || (Object.hasOwn(errors, move.id) && errors[move.id]) || move.foremanId !== foremanId) continue;
       if (typeof move.amount !== 'number' || !Number.isFinite(move.amount)) continue;
-      advances += move.amount * Ledger.moveSign(move);
+      const signed = move.amount * Ledger.moveSign(move);
+      if (move.kind === 'advance') advances += signed;
+      else if (move.kind === 'settle') settled += signed;
+      else if (move.kind === 'return') returned += signed;
     }
     /** @type {LedgerEntry[]} */
     const expenseRows = [];
@@ -125,7 +142,20 @@
       expenseRows.push(row);
     }
     const split = Ledger.custodySplit(expenseRows);
-    return { fig, advances, spent: split.spent, cashBack: split.cashBack };
+    return { fig, advances, settled, returned, spent: split.spent, cashBack: split.cashBack };
+  }
+
+  /**
+   * @param {ForemanCardFigures} sum
+   * @param {RenderApi} screen
+   * @returns {string}
+   */
+  function summaryLines(sum, screen) {
+    const received = '<div class="kv"><span>إجمالي المستلم</span>' + screen.money(sum.advances + sum.settled) + '</div>';
+    const back = sum.returned !== 0
+      ? '<div class="kv"><span>مرتجع للشركة</span>' + screen.money(sum.returned) + '</div>'
+      : '';
+    return received + back + '<div class="kv"><span>مجموع المصروف</span>' + screen.money(sum.spent) + '</div>' + cashLine(sum.cashBack, screen);
   }
 
   /**
@@ -194,9 +224,7 @@
       return '<a class="card proj" href="' + href('foreman', person.id) + '"><div class="subhead"><h2>' + screen.esc(person.name || '') + '</h2>' + badge + '</div>'
         + (person.note ? '<div class="note">' + screen.esc(person.note) + '</div>' : '')
         + when
-        + '<div class="kv"><span>السلف</span>' + screen.money(sum.advances) + '</div>'
-        + '<div class="kv"><span>مجموع المصروف</span>' + screen.money(sum.spent) + '</div>'
-        + cashLine(sum.cashBack, screen)
+        + summaryLines(sum, screen)
         + '<div class="kv' + rule + '"><span>' + line + '</span>' + screen.money(shown, state === 'owed' ? 'fm-owe' : state === 'holding' ? 'fm-hold' : '') + '</div></a>';
     }).join('');
     const user = me();
@@ -244,9 +272,7 @@
       + explain
       + gone
       + returnNotes(id, screen)
-      + '<div class="kv"><span>السلف</span>' + screen.money(sum.advances) + '</div>'
-      + '<div class="kv"><span>مجموع المصروف</span>' + screen.money(sum.spent) + '</div>'
-      + cashLine(sum.cashBack, screen)
+      + summaryLines(sum, screen)
       + balance + '</div>'
       + settle + spend + advance + ret
       + history(id, screen);
