@@ -16,10 +16,19 @@ const P1 = 'p1';
 const MIN_LEFT = 150;
 const ANCHOR = 'allow create: if agreementsCreate();';
 const RULES = fs.readFileSync(path.join(__dirname, '../../firestore.rules'), 'utf8');
-const MAIN = execFileSync('git', ['show', 'origin/main:firestore.rules'], {
-  cwd: path.join(__dirname, '../..'),
-  encoding: 'utf8',
-});
+const S3B_SHA = 'd561d2e57122d41730cb3905d6ddd4839ce40772';
+const MAIN = (() => {
+  const cwd = path.join(__dirname, '../..');
+  try {
+    const kind = execFileSync('git', ['cat-file', '-t', S3B_SHA], { cwd, encoding: 'utf8' }).trim();
+    if (kind !== 'commit') throw new Error('not a commit');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (message.startsWith('S5-F5')) throw error;
+    throw new Error('S5-F5 missing commit object ' + S3B_SHA);
+  }
+  return execFileSync('git', ['show', S3B_SHA + ':firestore.rules'], { cwd, encoding: 'utf8' });
+})();
 /** @type {Array<'lump' | 'unit' | 'daily' | 'milestone'>} */
 const METHODS = ['lump', 'unit', 'daily', 'milestone'];
 
@@ -219,17 +228,12 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  const closing = [];
-  for (const fsdb of contexts.values()) {
-    const app = /** @type {{ delete?: () => Promise<void> }} */ (/** @type {any} */ (fsdb).app);
-    if (app && typeof app.delete === 'function') closing.push(Promise.resolve(app.delete()).catch(() => {}));
-  }
+  // cleanup() deletes the context apps. A second delete here rejects after the hook returns.
   contexts.clear();
   if (testEnv) {
     await testEnv.clearFirestore();
     await testEnv.cleanup();
   }
-  await Promise.all(closing);
 });
 
 /**

@@ -175,7 +175,7 @@
     if (typeof Accounts === 'undefined') {
       return { lines: [], opening: 0, closing: null, pendingIds: [], unreviewedCashIds: [], overLimitIds: [] };
     }
-    return Accounts.statementLines(docs, filter);
+    return Accounts.statementLines(docs, attachSupply(filter));
   }
 
   /**
@@ -209,7 +209,12 @@
    */
   function personFigures(model, partyId) {
     if (typeof Accounts === 'undefined') return null;
-    return Accounts.balances(model.txns, balanceFilter(model.txns, partyId));
+    const filter = balanceFilter(model.txns, partyId);
+    if (supplyOn()) {
+      const ms = materialSupplyAtCall();
+      if (ms && typeof ms.balancesWithSupply === 'function') return ms.balancesWithSupply(model.txns, supplyInputs(), filter);
+    }
+    return Accounts.balances(model.txns, filter);
   }
 
   /**
@@ -414,6 +419,43 @@
   }
 
   /**
+   * @returns {MaterialSupplyApi | undefined}
+   */
+  function materialSupplyAtCall() {
+    return (/** @type {Window} */ (/** @type {unknown} */ (globalThis))).MaterialSupply;
+  }
+
+  /**
+   * @returns {SupplyInputs}
+   */
+  function supplyInputs() {
+    const agreements = /** @type {AgreementRow[]} */ (get(K.agreements, []) || []);
+    const moves = /** @type {MaterialMove[]} */ (get(K.materialMoves, []) || []);
+    /** @type {LedgerEntry[]} */
+    const purchases = [];
+    for (const row of /** @type {LedgerEntry[]} */ (get(K.entries, []) || [])) {
+      if (row && row.entryType === 'materials') purchases.push(row);
+    }
+    return { agreements: Array.isArray(agreements) ? agreements : [], moves: Array.isArray(moves) ? moves : [], purchases };
+  }
+
+  /**
+   * @param {StatementFilter} filter
+   */
+  function attachSupply(filter) {
+    if (supplyOn()) filter.supply = supplyInputs();
+    return filter;
+  }
+
+  /**
+   * @param {object | null | undefined} line
+   */
+  function isSupplyLine(line) {
+    if (!line || typeof Accounts === 'undefined') return false;
+    return /** @type {{ key?: string }} */ (line).key === Accounts.SUPPLY_LINE_KEY;
+  }
+
+  /**
    * @param {{ materials?: 'laborOnly' | 'withMaterials' }} source
    * @returns {string}
    */
@@ -560,7 +602,7 @@
    * @param {{ lines: readonly { label: string, amount: number }[], pendingIds: readonly string[], unreviewedCashIds: readonly string[], overLimitIds: readonly string[] }} doc
    */
   function linesCard(doc) {
-    const lines = doc.lines.map(line => '<div class="kv"><span>' + esc(line.label) + '</span>' + money(line.amount) + '</div>').join('');
+    const lines = doc.lines.filter(line => !isSupplyLine(line)).map(line => '<div class="kv"><span>' + esc(line.label) + '</span>' + money(line.amount) + '</div>').join('');
     const pending = doc.pendingIds.length ? '<div class="note">بانتظار الاعتماد</div>' : '';
     const blocked = doc.unreviewedCashIds.length || doc.overLimitIds.length ? '<div class="note">لا يُعتمد الكشف وفيه مبلغ غير مدقّق</div>' : '';
     const note = '<div class="note">الكشف يُعتمد قبل أن يُقفل. الأرقام تُحسب من القيود.</div>';
@@ -576,6 +618,7 @@
     if (statement.unreviewedCashIds && statement.unreviewedCashIds.length) return true;
     if (statement.overLimitIds && statement.overLimitIds.length) return true;
     for (const line of statement.lines || []) {
+      if (isSupplyLine(line)) continue;
       if (line && typeof line.amount === 'number' && line.amount !== 0) return true;
     }
     return false;
@@ -620,13 +663,13 @@
       return { statement: booked, card: st.statementCardHtml(booked) };
     }
     if (typeof Accounts === 'undefined') return null;
-    const doc = Accounts.statementLines(txns(), {
+    const doc = Accounts.statementLines(txns(), attachSupply({
       partyId,
       projectId,
       syncErrors: syncErrors(),
       periodStart,
       periodEnd,
-    });
+    }));
     return { statement: doc, card: linesCard(doc) };
   }
 
@@ -695,13 +738,13 @@
       return scope + pills + dates + card + must;
     }
     const scoped = balanceFilter(txns(), partyId);
-    const doc = Accounts.statementLines(txns(), {
+    const doc = Accounts.statementLines(txns(), attachSupply({
       partyId: scoped.partyId,
       projectId: scoped.projectId,
       syncErrors: scoped.syncErrors,
       periodStart: fromDay,
       periodEnd: toDay,
-    });
+    }));
     const card = projectBreakdown(model, partyId, linesCard(doc), fromDay, toDay);
     return scope + pills + dates + card;
   }

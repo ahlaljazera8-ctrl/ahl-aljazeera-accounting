@@ -1000,6 +1000,42 @@
     return true;
   }
 
+  // Read at call time so a vm-patched ledger in require.cache is the one that counts.
+  function supplyOn() {
+    if (typeof module === 'object' && module.exports) return require('./ledger.js').SUPPLY_ON === true;
+    return typeof Ledger !== 'undefined' && Ledger.SUPPLY_ON === true;
+  }
+
+  /**
+   * @returns {SupplyInputs}
+   */
+  function supplyInputs() {
+    const agreements = /** @type {AgreementRow[]} */ (get(K.agreements, []) || []);
+    const moves = /** @type {MaterialMove[]} */ (get(K.materialMoves, []) || []);
+    /** @type {LedgerEntry[]} */
+    const purchases = [];
+    for (const row of /** @type {LedgerEntry[]} */ (get(K.entries, []) || [])) {
+      if (row && row.entryType === 'materials') purchases.push(row);
+    }
+    return {
+      agreements: Array.isArray(agreements) ? agreements : [],
+      moves: Array.isArray(moves) ? moves : [],
+      purchases,
+    };
+  }
+
+  /**
+   * @param {readonly FoldDoc[]} docs
+   * @param {{ partyId: string, projectId: string, syncErrors: Readonly<Record<string, unknown>> | null }} filter
+   */
+  function supplyNet(docs, filter) {
+    const ms = typeof module === 'object' && module.exports
+      ? require('./material-supply.js')
+      : (/** @type {Window} */ (/** @type {unknown} */ (globalThis))).MaterialSupply;
+    if (!ms || typeof ms.balancesWithSupply !== 'function') return Accounts.balances(docs, filter).net;
+    return ms.balancesWithSupply(docs, supplyInputs(), filter).net;
+  }
+
   /**
    * @param {HTMLButtonElement} buttonEl
    */
@@ -1015,11 +1051,12 @@
       if (!built.docs.length || built.errors.length) return false;
       const agreement = agreementOf(screen.arg);
       const next = txns().concat(/** @type {FoldDoc[]} */ (/** @type {unknown} */ (built.docs)));
-      const net = Accounts.balances(next, {
+      const filter = {
         partyId: agreement ? String(agreement.partyId) : String(row.partyId || ''),
         projectId: agreement ? String(agreement.projectId) : String(row.projectId || ''),
         syncErrors: syncErrors(),
-      }).net;
+      };
+      const net = supplyOn() ? supplyNet(next, filter) : Accounts.balances(next, filter).net;
       const key = targetId + '\n' + reasonOf(reason);
       if (net < 0 && screen.confirmKey !== key) {
         screen.confirmKey = key;

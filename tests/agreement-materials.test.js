@@ -2,9 +2,26 @@
 // Flag-on cases swap Ledger through require.cache and tests/helpers/ledger-supply-on.js.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
 const supplyLedger = require('./helpers/ledger-supply-on');
+const S3B_SHA = 'd561d2e57122d41730cb3905d6ddd4839ce40772';
+
+/**
+ * @param {string} spec
+ */
+function pinnedShow(spec) {
+  try {
+    const kind = execFileSync('git', ['cat-file', '-t', S3B_SHA], { encoding: 'utf8' }).trim();
+    if (kind !== 'commit') throw new Error('not a commit');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (message.startsWith('S5-F5')) throw error;
+    throw new Error('S5-F5 missing commit object ' + S3B_SHA);
+  }
+  return execFileSync('git', ['show', S3B_SHA + ':' + spec], { encoding: 'utf8' });
+}
 
 const LEDGER_ID = require.resolve('../public/ledger.js');
 const Ledger = require('../public/ledger.js');
@@ -199,8 +216,8 @@ function followHash(view) {
  * @param {Record<string, unknown>} seed
  */
 function mainScreens(seed) {
-  const srcView = execFileSync('git', ['show', 'origin/main:public/accounts-view.js'], { encoding: 'utf8' });
-  const srcWork = execFileSync('git', ['show', 'origin/main:public/accounts-work.js'], { encoding: 'utf8' });
+  const srcView = pinnedShow('public/accounts-view.js');
+  const srcWork = pinnedShow('public/accounts-work.js');
   const boxStore = {
     parties: seed.parties,
     agreements: seed.agreements,
@@ -383,6 +400,26 @@ testSeq('S4-T3 agreementReversalDoc copies materials when the stored row has it'
       }
     });
   }
+});
+
+testSeq('S4-T4-pin mainScreens baseline ref is the pinned SHA', () => {
+  try {
+    const kind = execFileSync('git', ['cat-file', '-t', S3B_SHA], { encoding: 'utf8' }).trim();
+    if (kind !== 'commit') throw new Error('S5-F5 missing commit object ' + S3B_SHA);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (message.startsWith('S5-F5')) throw error;
+    throw new Error('S5-F5 missing commit object ' + S3B_SHA);
+  }
+  const src = fs.readFileSync(__filename, 'utf8');
+  const start = src.indexOf('function pinnedShow');
+  const end = src.indexOf('const LEDGER_ID');
+  const fn = src.slice(start, end);
+  assert.equal(fn.includes("S3B_SHA + ':' + spec"), true);
+  assert.equal(fn.includes('origin/main'), false);
+  assert.equal(fn.includes('HEAD'), false);
+  const shown = pinnedShow('public/accounts-view.js');
+  assert.equal(shown.includes('function '), true);
 });
 
 testSeq('S4-T4 flag on card shows the type word after the project line', () => {
@@ -571,5 +608,21 @@ testSeq('S4-T9 the rendered words are the three approved literals', () => {
     assert.equal(form.split(LABEL).length - 1, 1);
     assert.equal(form.includes(LABOR), true);
     assert.equal(form.includes(WITH), true);
+  });
+});
+
+testSeq('S5-F3 cancel of a withMaterials agreement copies materials onto the reversal', () => {
+  reset();
+  store.agreements = [stored('unit', { materials: 'withMaterials' })];
+  const originalId = /** @type {string} */ (store.agreements[0].id);
+  withLedger(supplyLedger.load(), () => {
+    const view = install();
+    view.views.contractor(originalId);
+    fields['cw-reason'] = { value: 'ended' };
+    View.onClick(/** @type {any} */ ({ id: 'act-cancel-agreement', disabled: false, dataset: {} }));
+    const reversal = store.agreements.find(row => row && String(row.id).startsWith('rev_'));
+    assert.ok(reversal);
+    assert.equal(reversal.materials, 'withMaterials');
+    assert.equal(reversal.reversesId, originalId);
   });
 });

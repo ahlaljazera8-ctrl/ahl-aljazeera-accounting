@@ -24,6 +24,136 @@
   const EFFECT_WORD = { 1: 'يزيد المستحق', '-1': 'ينقص المستحق' };
   /** @type {Readonly<Record<string, boolean>>} */
   const MUSTAKHLAS_KEY = { approvedLabor: true, deductions: true, advancesPaid: true, cashReturned: true };
+  const SUPPLY_KEY = 'supplyDeducted';
+
+  // Read at call time so a vm-patched ledger in require.cache is the one that counts.
+  function supplyOn() {
+    if (typeof module === 'object' && module.exports) return require('./ledger.js').SUPPLY_ON === true;
+    return typeof Ledger !== 'undefined' && Ledger.SUPPLY_ON === true;
+  }
+
+  /**
+   * @returns {MaterialSupplyApi | undefined}
+   */
+  function materialSupplyAtCall() {
+    if (typeof module === 'object' && module.exports) return require('./material-supply.js');
+    const win = /** @type {Window} */ (/** @type {unknown} */ (globalThis));
+    return win.MaterialSupply;
+  }
+
+  /**
+   * @returns {readonly BookedFigure[]}
+   */
+  function figuresNow() {
+    if (!supplyOn()) return FIGURES;
+    const out = FIGURES.slice();
+    out.push(/** @type {BookedFigure} */ (SUPPLY_KEY));
+    return out;
+  }
+
+  /**
+   * @returns {Record<string, string>}
+   */
+  function lineKeyNow() {
+    if (!supplyOn()) return LINE_KEY;
+    /** @type {Record<string, string>} */
+    const out = Object.assign({}, LINE_KEY);
+    out[SUPPLY_KEY] = SUPPLY_KEY;
+    return out;
+  }
+
+  /**
+   * @returns {Record<string, boolean>}
+   */
+  function mustakhlasKeyNow() {
+    if (!supplyOn()) return MUSTAKHLAS_KEY;
+    /** @type {Record<string, boolean>} */
+    const out = Object.assign({}, MUSTAKHLAS_KEY);
+    out[SUPPLY_KEY] = true;
+    return out;
+  }
+
+  /**
+   * @param {string} key
+   */
+  function isSupplyKey(key) {
+    return typeof Accounts !== 'undefined' && key === Accounts.SUPPLY_LINE_KEY;
+  }
+
+  /**
+   * @param {string} key
+   * @returns {unknown[]}
+   */
+  function listOf(key) {
+    if (!key || typeof get !== 'function') return [];
+    const value = get(key, []);
+    return Array.isArray(value) ? value : [];
+  }
+
+  /**
+   * @returns {SupplyInputs}
+   */
+  function readSupply() {
+    const agreements = /** @type {AgreementRow[]} */ (listOf(typeof K !== 'undefined' ? K.agreements : ''));
+    const moves = /** @type {MaterialMove[]} */ (listOf(typeof K !== 'undefined' ? K.materialMoves : ''));
+    /** @type {LedgerEntry[]} */
+    const purchases = [];
+    for (const row of listOf(typeof K !== 'undefined' ? K.entries : '')) {
+      if (row && /** @type {{ entryType?: string }} */ (row).entryType === 'materials') {
+        purchases.push(/** @type {LedgerEntry} */ (row));
+      }
+    }
+    return { agreements, moves, purchases };
+  }
+
+  /**
+   * @param {{ supply?: SupplyInputs } | null | undefined} filter
+   * @returns {SupplyInputs}
+   */
+  function supplyOf(filter) {
+    if (filter && filter.supply) return filter.supply;
+    return readSupply();
+  }
+
+  /**
+   * @param {readonly FoldDoc[]} docs
+   * @param {{ partyId?: string, projectId?: string, syncErrors?: Readonly<Record<string, unknown>> | null, supply?: SupplyInputs }} filter
+   * @param {string} asOf
+   */
+  function supplyDeductedOf(docs, filter, asOf) {
+    const ms = materialSupplyAtCall();
+    if (!ms || typeof ms.balancesWithSupply !== 'function') return 0;
+    return ms.balancesWithSupply(docs, supplyOf(filter), {
+      partyId: filter.partyId,
+      projectId: filter.projectId,
+      syncErrors: filter.syncErrors,
+      periodEnd: asOf,
+    }).supplyDeducted;
+  }
+
+  /**
+   * @param {readonly MaterialMove[] | null | undefined} moves
+   */
+  function foldMoves(moves) {
+    /** @type {FoldDoc[]} */
+    const docs = [];
+    /** @type {Record<string, MaterialMove>} */
+    const byId = {};
+    for (const move of moves || []) {
+      if (!move || typeof move.id !== 'string') continue;
+      docs.push({
+        id: move.id,
+        txnDate: move.txnDate,
+        partyId: typeof move.partyId === 'string' ? move.partyId : '',
+        projectId: typeof move.projectId === 'string' ? move.projectId : '',
+        createdAtServer: move.createdAtServer == null ? null : move.createdAtServer,
+        reversesId: move.reversesId,
+        kind: move.id.startsWith('rev_') ? 'rev' : undefined,
+      });
+      byId[move.id] = move;
+    }
+    return { docs, byId };
+  }
   const CASH_DELTA = { payLabor: 1, advanceLabor: 1, returnAdvance: -1, refundLabor: -1 };
   const SENTENCE = {
     q19: 'المُرجَع والتسوية أكبر من السلفة',
@@ -314,13 +444,21 @@
 
   /**
    * @param {readonly FoldDoc[]} docs
-   * @param {{ partyId: string, projectId?: string, syncErrors?: Readonly<Record<string, unknown>> | null }} filter
-   * @param {BookedFigure} figure
+   * @param {{ partyId: string, projectId?: string, syncErrors?: Readonly<Record<string, unknown>> | null, supply?: SupplyInputs }} filter
+   * @param {string} figure
    * @param {boolean} bounded
    * @param {string} start
    * @param {string} end
    */
   function figureAmount(docs, filter, figure, bounded, start, end) {
+    if (figure === SUPPLY_KEY) {
+      if (!supplyOn()) throw new Error('unknown figure');
+      const endD = supplyDeductedOf(docs, filter, end);
+      if (!bounded) return endD;
+      const prior = start ? shiftDay(start, -1) : '';
+      const startD = prior ? supplyDeductedOf(docs, filter, prior) : 0;
+      return endD - startD;
+    }
     if (!bounded) {
       const fold = Accounts.balances(docs, { partyId: filter.partyId, projectId: filter.projectId, syncErrors: filter.syncErrors, periodEnd: end });
       if (figure === 'approvedLabor') return fold.approvedLabor;
@@ -329,8 +467,11 @@
       if (figure === 'advancesPaid') return fold.advancesPaid;
       if (figure === 'cashReturned') return fold.cashReturned;
       if (figure === 'deductions') return fold.deductions;
-      return fold.settlements;
+      if (figure === 'settlements') return fold.settlements;
+      throw new Error('unknown figure');
     }
+    const keys = lineKeyNow();
+    if (!Object.prototype.hasOwnProperty.call(keys, figure)) throw new Error('unknown figure');
     const pack = Accounts.statementLines(docs, {
       partyId: filter.partyId,
       projectId: filter.projectId,
@@ -338,7 +479,7 @@
       periodStart: start,
       periodEnd: end,
     });
-    const key = LINE_KEY[figure];
+    const key = keys[figure];
     for (const line of pack.lines) if (line.key === key) return line.amount;
     return 0;
   }
@@ -408,8 +549,9 @@
    * @param {string} periodStart
    * @param {string} periodEnd
    * @param {'week' | 'month'} periodKind
+   * @param {SupplyInputs | null} [supply]
    */
-  function correctionRows(docs, ctx, filter, periodStart, periodEnd, periodKind) {
+  function correctionRows(docs, ctx, filter, periodStart, periodEnd, periodKind, supply) {
     /** @type {string[]} */
     const projects = [];
     if (filter.projectId) projects.push(filter.projectId);
@@ -434,6 +576,36 @@
       const sMinus = shiftDay(periodStart, -1);
       const bs = scopedDocs(bookedBy(projectDocs, sMinus, ctx), ctx, filter.partyId, projectId);
       const be = scopedDocs(bookedBy(projectDocs, periodEnd, ctx), ctx, filter.partyId, projectId);
+      const packed = supply ? foldMoves(supply.moves) : null;
+      const moveDocs = packed ? packed.docs.filter(doc => {
+        const scope = resolvedScope(doc, ctx, 0);
+        return scope.partyId === filter.partyId && scope.projectId === projectId;
+      }) : [];
+      const moveBs = packed ? scopedDocs(bookedBy(moveDocs, sMinus, ctx), ctx, filter.partyId, projectId) : [];
+      const moveBe = packed ? scopedDocs(bookedBy(moveDocs, periodEnd, ctx), ctx, filter.partyId, projectId) : [];
+      const moveBsIds = new Set(moveBs.map(doc => doc.id));
+      /** @type {FoldDoc[]} */
+      const moveBl = moveBs.slice();
+      for (const doc of moveBe) {
+        if (moveBsIds.has(doc.id)) continue;
+        const kind = markerKindOf(doc);
+        if (kind === 'rev' || kind === 'rej') continue;
+        moveBl.push(doc);
+      }
+      /**
+       * @param {readonly FoldDoc[]} cut
+       * @returns {SupplyInputs | undefined}
+       */
+      const supplyCut = cut => {
+        if (!supply || !packed) return undefined;
+        /** @type {MaterialMove[]} */
+        const kept = [];
+        for (const doc of cut) {
+          const move = packed.byId[doc.id];
+          if (move) kept.push(move);
+        }
+        return { agreements: supply.agreements, moves: kept, purchases: supply.purchases };
+      };
       const bsIds = new Set(bs.map(doc => doc.id));
       /** @type {FoldDoc[]} */
       const bl = bs.slice();
@@ -467,15 +639,18 @@
         });
       }
       for (const part of parts) {
-        for (const figure of FIGURES) {
-          const before = figureAmount(bs, scopeFilter, figure, part.bounded, part.start, part.end);
-          const lateBase = figureAmount(bl, scopeFilter, figure, part.bounded, part.start, part.end);
-          const after = figureAmount(be, scopeFilter, figure, part.bounded, part.start, part.end);
+        for (const figure of figuresNow()) {
+          const beforeSupply = figure === SUPPLY_KEY ? supplyCut(moveBs) : undefined;
+          const lateSupply = figure === SUPPLY_KEY ? supplyCut(moveBl) : undefined;
+          const afterSupply = figure === SUPPLY_KEY ? supplyCut(moveBe) : undefined;
+          const before = figureAmount(bs, Object.assign({}, scopeFilter, { supply: beforeSupply }), figure, part.bounded, part.start, part.end);
+          const lateBase = figureAmount(bl, Object.assign({}, scopeFilter, { supply: lateSupply }), figure, part.bounded, part.start, part.end);
+          const after = figureAmount(be, Object.assign({}, scopeFilter, { supply: afterSupply }), figure, part.bounded, part.start, part.end);
           const chunks = [
             { part: /** @type {'late'} */ ('late'), raw: lateBase - before },
             { part: /** @type {'reversed'} */ ('reversed'), raw: after - lateBase },
           ];
-          const line = meta[LINE_KEY[/** @type {BookedFigure} */ (figure)]];
+          const line = meta[lineKeyNow()[figure]];
           const sign = line ? line.sign : 0;
           for (const chunk of chunks) {
             if (chunk.raw === 0) continue;
@@ -521,9 +696,11 @@
    */
   function periodStatement(input) {
     if (!input || !DATE_RE.test(input.periodStart) || !DATE_RE.test(input.periodEnd)) return null;
+    const supply = supplyOn() ? readSupply() : null;
+    const packed = supply ? foldMoves(supply.moves) : { docs: /** @type {FoldDoc[]} */ ([]), byId: /** @type {Record<string, MaterialMove>} */ ({}) };
     /** @type {BookContext} */
     const ctx = {
-      byId: indexById(input.docs),
+      byId: indexById(input.docs.concat(packed.docs)),
       approvals: input.approvals || [],
       syncErrors: input.syncErrors || {},
       today: input.today,
@@ -532,20 +709,46 @@
     const sMinus = shiftDay(input.periodStart, -1);
     const before = scopedDocs(bookedBy(input.docs, sMinus, ctx), ctx, input.partyId, input.projectId);
     const through = scopedDocs(bookedBy(input.docs, input.periodEnd, ctx), ctx, input.partyId, input.projectId);
-    const opening = Accounts.balances(before, { partyId: input.partyId, projectId: input.projectId, syncErrors: filter.syncErrors, periodEnd: sMinus }).net;
-    const pack = Accounts.statementLines(through, {
+    const beforeMoves = supply ? scopedDocs(bookedBy(packed.docs, sMinus, ctx), ctx, input.partyId, input.projectId) : [];
+    const throughMoves = supply ? scopedDocs(bookedBy(packed.docs, input.periodEnd, ctx), ctx, input.partyId, input.projectId) : [];
+    /**
+     * @param {readonly FoldDoc[]} cut
+     * @returns {SupplyInputs | null}
+     */
+    const cutSupply = cut => {
+      if (!supply) return null;
+      /** @type {MaterialMove[]} */
+      const kept = [];
+      for (const doc of cut) {
+        const move = packed.byId[doc.id];
+        if (move) kept.push(move);
+      }
+      return { agreements: supply.agreements, moves: kept, purchases: supply.purchases };
+    };
+    const openingSupply = cutSupply(beforeMoves);
+    const throughSupply = cutSupply(throughMoves);
+    const ms = supply ? materialSupplyAtCall() : null;
+    const opening = ms && openingSupply
+      ? ms.balancesWithSupply(before, openingSupply, { partyId: input.partyId, projectId: input.projectId, syncErrors: filter.syncErrors, periodEnd: sMinus }).net
+      : Accounts.balances(before, { partyId: input.partyId, projectId: input.projectId, syncErrors: filter.syncErrors, periodEnd: sMinus }).net;
+    /** @type {StatementFilter} */
+    const lineFilter = {
       partyId: input.partyId,
       projectId: input.projectId,
       syncErrors: filter.syncErrors,
       periodStart: input.periodStart,
       periodEnd: input.periodEnd,
-    });
-    const closingFold = Accounts.balances(through, {
-      partyId: input.partyId,
-      projectId: input.projectId,
-      syncErrors: filter.syncErrors,
-      periodEnd: input.periodEnd,
-    });
+    };
+    if (throughSupply) lineFilter.supply = throughSupply;
+    const pack = Accounts.statementLines(through, lineFilter);
+    const closingFold = ms && throughSupply
+      ? ms.balancesWithSupply(through, throughSupply, { partyId: input.partyId, projectId: input.projectId, syncErrors: filter.syncErrors, periodEnd: input.periodEnd })
+      : Accounts.balances(through, {
+        partyId: input.partyId,
+        projectId: input.projectId,
+        syncErrors: filter.syncErrors,
+        periodEnd: input.periodEnd,
+      });
     const lines = pack.lines.map(line => {
       if (line.key === 'opening') return { key: line.key, label: line.label, amount: opening, sign: line.sign, entersClosing: line.entersClosing };
       if (line.key === 'closing') return { key: line.key, label: line.label, amount: closingFold.net, sign: line.sign, entersClosing: line.entersClosing };
@@ -557,7 +760,7 @@
       periodEnd: input.periodEnd,
       opening,
       lines,
-      corrections: correctionRows(input.docs, ctx, filter, input.periodStart, input.periodEnd, input.periodKind),
+      corrections: correctionRows(input.docs, ctx, filter, input.periodStart, input.periodEnd, input.periodKind, supply),
       closing: closingFold.net,
       issuedAt: issuedAt(input.approvals, input.syncErrors, input.partyId, input.projectId, input.periodKind, input.periodStart, input.periodEnd),
       queuedIds: queuedIds(input.docs, ctx, filter, input.periodEnd, input.outbox || []),
@@ -635,18 +838,25 @@
     let deductions = 0;
     let advancesPaid = 0;
     let cashReturned = 0;
+    let supplyDeducted = 0;
     for (const line of statement.lines) {
       if (line.key === 'approvedLabor') work = line.amount;
       if (line.key === 'deduct') deductions = line.amount;
       if (line.key === 'advancesPaid') advancesPaid = line.amount;
       if (line.key === 'cashReturned') cashReturned = line.amount;
+      if (line.key === SUPPLY_KEY) supplyDeducted = line.amount;
     }
     const advancesNet = advancesPaid - cashReturned;
-    const corrections = statement.corrections.filter(row => MUSTAKHLAS_KEY[row.key] === true);
+    const keys = mustakhlasKeyNow();
+    const corrections = statement.corrections.filter(row => keys[row.key] === true);
     let net = work - deductions - advancesNet;
     for (const row of corrections) {
-      const line = meta[LINE_KEY[row.key]];
+      const line = meta[lineKeyNow()[row.key]];
       net += (line ? line.sign : 0) * row.amount;
+    }
+    if (supplyOn()) {
+      net -= supplyDeducted;
+      return { work, deductions, advancesNet, corrections, net, supplyDeducted };
     }
     return { work, deductions, advancesNet, corrections, net };
   }
@@ -975,7 +1185,7 @@
    * @param {BookedStatement} statement
    */
   function correctionBlock(statement) {
-    const printed = statement.corrections.filter(row => row.effect !== 0);
+    const printed = statement.corrections.filter(row => row.effect !== 0 && !isSupplyKey(row.key));
     if (!printed.length) return '';
     return '<h2>' + SENTENCE.corrections + '</h2>' + printed.map(row => '<div class="note" data-correction="1">' + esc(correctionText(row)) + '</div>').join('');
   }
@@ -986,6 +1196,7 @@
   function statementCardHtml(statement) {
     const bits = ['<div class="card" data-st-card="1">'];
     for (const line of statement.lines) {
+      if (isSupplyKey(line.key)) continue;
       if (line.key === 'closing') bits.push(correctionBlock(statement));
       if (line.key === 'opening') bits.push('<div class="kv" data-opening="1"><span>' + esc(line.label) + '</span> ' + directionWords(statement.opening) + '</div>');
       else if (line.key === 'closing') bits.push('<div class="kv" data-closing="1"><span>' + esc(line.label) + '</span> ' + directionWords(statement.closing) + '</div>');
@@ -1010,7 +1221,7 @@
     } else {
       bits.push('<div class="kv"><span>' + SENTENCE.advancesNet + '</span>' + money(model.advancesNet) + '</div>');
     }
-    const printed = model.corrections.filter(row => row.effect !== 0);
+    const printed = model.corrections.filter(row => row.effect !== 0 && !isSupplyKey(row.key));
     if (printed.length) {
       bits.push('<h2>' + SENTENCE.corrections + '</h2>');
       for (const row of printed) bits.push('<div class="note" data-correction="1">' + esc(correctionText(row)) + '</div>');
@@ -1411,6 +1622,16 @@
 
   return {
     install,
+    get FIGURES() {
+      return figuresNow();
+    },
+    get LINE_KEY() {
+      return lineKeyNow();
+    },
+    get MUSTAKHLAS_KEY() {
+      return mustakhlasKeyNow();
+    },
+    figureAmount,
     bookDay,
     bookedBy,
     periodStatement,
