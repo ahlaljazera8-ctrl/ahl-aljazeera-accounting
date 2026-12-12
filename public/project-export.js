@@ -88,6 +88,7 @@
     const people = peopleOf(ctx);
     const refused = refusedCounts(ctx);
     const screen = input.screen;
+    const foremen = foremenOf(ctx);
     return {
       rows,
       summary: {
@@ -104,7 +105,8 @@
         peopleNetSum: people.peopleNetSum,
         peopleBasisSum: people.peopleBasisSum,
         balanceDiff: people.balanceDiff,
-        foremen: foremenOf(ctx),
+        foremen,
+        foremanMoves: foremanMovesOf(ctx, foremen),
         contractValue: typeof input.contractValue === 'number' ? input.contractValue : null,
         legacyCards: legacyCardsOf(input),
         checks: checksOf(rows, figs, screen),
@@ -581,6 +583,7 @@
         remaining: balance.remaining,
         owedToForeman: balance.owedToForeman,
         spentHere: spentHere.get(foremanId) || 0,
+        spentAll: spentAllOf(foremanId, ctx),
       });
     }
     foremen.sort((a, b) => cmp(a.foremanId, b.foremanId));
@@ -950,12 +953,23 @@
   }
 
   /**
+   * Key-present: any value, including a falsy one. Moves and spentAll use `refused`, the truthy test.
    * @param {Record<string, unknown> | Readonly<Record<string, unknown>>} bag
    * @param {string | undefined} id
    * @returns {boolean}
    */
   function hasErr(bag, id) {
     return typeof id === 'string' && id.length > 0 && Object.prototype.hasOwnProperty.call(bag, id);
+  }
+
+  /**
+   * Truthy refusal, the same test as Ledger.countedEntries. `hasErr` is key-present; this one is not.
+   * @param {Record<string, unknown>} err
+   * @param {unknown} id
+   * @returns {boolean}
+   */
+  function refused(err, id) {
+    return typeof id === 'string' && id.length > 0 && Object.hasOwn(err, id) && !!err[id];
   }
 
   /** @param {unknown} value @returns {string} */
@@ -1104,6 +1118,193 @@
     return joinCells(cells);
   }
 
+  const SPENT_ALL = 'إجمالي المصروف بكل المشاريع';
+  const MOVE_TITLE = 'حركات عُهد الخلفات (سلف وتسديد ومرتجع — لا تُحسب بكلفة المشروع)';
+  const MOVE_EMPTY = 'لا توجد حركات عهدة';
+  /** @type {Readonly<Record<'advance' | 'settle' | 'return', string>>} */
+  const MOVE_KIND_WORD = { advance: 'سلفة', settle: 'تسديد', return: 'مرتجع للشركة' };
+  const MOVE_HEADER = [
+    'التاريخ', 'اسم الخلفة', 'النوع', 'المبلغ', 'المبلغ بإشارته', 'أثر العهدة', 'البيان', 'قيد عكسي', 'رقم المعكوس',
+    'عكسها الحركة', 'الحالة', 'الرقم',
+  ];
+
+  /**
+   * @param {number} n
+   * @returns {number}
+   */
+  function zero(n) {
+    return n === 0 ? 0 : n;
+  }
+
+  /**
+   * @param {ProjectExportForeman} foreman
+   * @returns {string}
+   */
+  function foremanCsvName(foreman) {
+    return foreman.otherProject ? foreman.name + ' (خلفة مشروع ثاني)' : foreman.name;
+  }
+
+  /**
+   * All-project expense total for one foreman. Built on countedEntries so a falsy error value stays in.
+   * @param {string} foremanId
+   * @param {Ctx} ctx
+   * @returns {number}
+   */
+  function spentAllOf(foremanId, ctx) {
+    let sum = 0;
+    for (const entry of Ledger.countedEntries(ctx.input.entries, ctx.errors)) {
+      if (!entry || entry.foremanId !== foremanId || entry.direction !== 'expense') continue;
+      if (typeof entry.amount !== 'number' || !Number.isFinite(entry.amount)) continue;
+      sum += entry.amount * Ledger.effect(entry);
+    }
+    return zero(sum);
+  }
+
+  /**
+   * Same order as dateOf: own YYYY-MM-DD, then the Baghdad day of the server stamp, then the phone stamp.
+   * @param {ForemanMove} move
+   * @returns {{ date: string, dateSource: DateSource }}
+   */
+  function moveDateOf(move) {
+    const own = typeof move.date === 'string' ? move.date : '';
+    if (DAY.test(own)) return { date: own, dateSource: 'own' };
+    const server = finite(move.createdAtServer);
+    if (server !== null) {
+      const day = Ledger.baghdadStamp(server).slice(0, 10);
+      if (DAY.test(day)) return { date: day, dateSource: 'server' };
+    }
+    const phone = finite(move.createdAtDevice);
+    if (phone !== null) {
+      const day = Ledger.baghdadStamp(phone).slice(0, 10);
+      if (DAY.test(day)) return { date: day, dateSource: 'phone' };
+    }
+    return { date: '', dateSource: 'none' };
+  }
+
+  /**
+   * Column 10 follows a truthy isReversal. Columns 8 and 11 stay on === true, matching the custody CSV.
+   * @param {Ctx} ctx
+   * @param {ProjectExportForeman[]} foremen
+   * @returns {ProjectExportForemanMove[]}
+   */
+  function foremanMovesOf(ctx, foremen) {
+    /** @type {Map<string, ProjectExportForeman>} */
+    const listed = new Map();
+    for (const foreman of foremen) listed.set(foreman.foremanId, foreman);
+    /** @type {ForemanMove[]} */
+    const live = [];
+    for (const move of ctx.input.foremanMoves || []) {
+      if (!move || typeof move.id !== 'string' || move.id === '') continue;
+      if (refused(ctx.errors, move.id)) continue;
+      if (typeof move.foremanId !== 'string' || !listed.has(move.foremanId)) continue;
+      if (move.kind !== 'advance' && move.kind !== 'settle' && move.kind !== 'return') continue;
+      live.push(move);
+    }
+    /** @type {Map<string, string>} */
+    const reversedBy = new Map();
+    const reversalRows = live.filter(move => move.isReversal && typeof move.reversesMoveId === 'string' && move.reversesMoveId !== '');
+    reversalRows.sort((a, b) => cmp(text(a.id), text(b.id)));
+    for (const rev of reversalRows) {
+      const target = /** @type {string} */ (rev.reversesMoveId);
+      if (!reversedBy.has(target)) reversedBy.set(target, text(rev.id));
+    }
+    /** @type {ProjectExportForemanMove[]} */
+    const out = [];
+    for (const move of live) {
+      const foreman = listed.get(/** @type {string} */ (move.foremanId));
+      if (!foreman) continue;
+      const when = moveDateOf(move);
+      const kind = /** @type {'advance' | 'settle' | 'return'} */ (move.kind);
+      /** @type {number | null} */
+      let amount = null;
+      /** @type {number | null} */
+      let signedAmount = null;
+      /** @type {number | null} */
+      let custodyEffect = null;
+      if (typeof move.amount === 'number' && Number.isFinite(move.amount)) {
+        amount = move.amount;
+        const signed = zero(move.amount * Ledger.moveSign(move));
+        signedAmount = signed;
+        custodyEffect = zero(kind === 'return' ? -signed : signed);
+      }
+      const strictReversal = move.isReversal === true;
+      const truthyReversal = !!move.isReversal;
+      /** @type {StatusKey[]} */
+      const statusKeys = [];
+      if (strictReversal) statusKeys.push('entryReversal');
+      else if (!truthyReversal && reversedBy.has(text(move.id))) statusKeys.push('entryReversed');
+      if (ctx.outbox.has(text(move.id))) statusKeys.push('unsent');
+      if (when.dateSource === 'server') statusKeys.push('dateServer');
+      else if (when.dateSource === 'phone') statusKeys.push('datePhone');
+      const device = move.createdAtDevice;
+      out.push({
+        id: text(move.id),
+        foremanId: foreman.foremanId,
+        foremanName: foremanCsvName(foreman),
+        kind,
+        date: when.date,
+        dateSource: when.dateSource,
+        amount,
+        signedAmount,
+        custodyEffect,
+        note: strictReversal ? (typeof move.reversalReason === 'string' ? move.reversalReason : '') : text(move.note),
+        isReversal: strictReversal,
+        reversesId: truthyReversal && typeof move.reversesMoveId === 'string' ? move.reversesMoveId : '',
+        reversedById: truthyReversal ? '' : reversedBy.get(text(move.id)) || '',
+        statusKeys,
+        sortDevice: typeof device === 'number' && Number.isFinite(device) ? device : 0,
+      });
+    }
+    out.sort((a, b) => {
+      const emptyA = a.date === '' ? 1 : 0;
+      const emptyB = b.date === '' ? 1 : 0;
+      if (emptyA !== emptyB) return emptyA - emptyB;
+      const byDate = cmp(a.date, b.date);
+      if (byDate) return byDate;
+      const byForeman = cmp(a.foremanId, b.foremanId);
+      if (byForeman) return byForeman;
+      if (a.sortDevice !== b.sortDevice) return a.sortDevice < b.sortDevice ? -1 : 1;
+      return cmp(a.id, b.id);
+    });
+    return out;
+  }
+
+  /**
+   * @param {ProjectExportForemanMove} item
+   * @returns {string}
+   */
+  function foremanMoveLine(item) {
+    /** @type {string[]} */
+    const words = [];
+    for (const key of item.statusKeys) words.push(STATUS_WORDS[key] || key);
+    return joinCells([
+      item.date,
+      item.foremanName,
+      MOVE_KIND_WORD[item.kind],
+      item.amount == null ? '' : item.amount,
+      item.signedAmount == null ? '' : item.signedAmount,
+      item.custodyEffect == null ? '' : item.custodyEffect,
+      item.note,
+      item.isReversal === true ? 'نعم' : 'لا',
+      item.reversesId,
+      item.reversedById,
+      words.join(STATUS_SEP),
+      item.id,
+    ]);
+  }
+
+  /**
+   * @param {ProjectExportSummary} summary
+   * @returns {string[]}
+   */
+  function foremanMoveLines(summary) {
+    /** @type {string[]} */
+    const lines = ['', joinCells([MOVE_TITLE]), joinCells(MOVE_HEADER)];
+    if (summary.foremanMoves.length === 0) lines.push(joinCells([MOVE_EMPTY]));
+    else for (const item of summary.foremanMoves) lines.push(foremanMoveLine(item));
+    return lines;
+  }
+
   /**
    * @param {ProjectExportSummary} summary
    * @returns {string[]}
@@ -1143,11 +1344,13 @@
     if (summary.foremen.length > 0) {
       lines.push('');
       lines.push(joinCells(['خلفات المشروع (رصيدهم لكل المشاريع)']));
-      lines.push(joinCells(['اسم الخلفة', 'المتبقي معه', 'مستحق للخلفة', 'منها بهالمشروع: صرف']));
+      lines.push(joinCells(['اسم الخلفة', 'المتبقي معه', 'مستحق للخلفة', 'منها بهالمشروع: صرف', SPENT_ALL]));
       for (const foreman of summary.foremen) {
-        const name = foreman.otherProject ? foreman.name + ' (خلفة مشروع ثاني)' : foreman.name;
-        lines.push(joinCells([name, foreman.remaining, foreman.owedToForeman, foreman.spentHere]));
+        lines.push(joinCells([
+          foremanCsvName(foreman), foreman.remaining, foreman.owedToForeman, foreman.spentHere, foreman.spentAll,
+        ]));
       }
+      for (const line of foremanMoveLines(summary)) lines.push(line);
     }
     lines.push('');
     lines.push(joinCells(['قيمة العقد', summary.contractValue == null ? 'غير محددة' : summary.contractValue, 'للمعلومات فقط']));
