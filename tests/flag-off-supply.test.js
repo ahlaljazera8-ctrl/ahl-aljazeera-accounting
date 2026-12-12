@@ -9,7 +9,7 @@ const { capture } = require('./flag-off-supply');
 
 const GOLDEN = path.join(__dirname, 'golden', 'flag-off-supply.txt');
 const SIGN = path.join(__dirname, 'golden', 'sign-snapshots.txt');
-const SIGN_SHA = 'f49bdcc275cff898cb41bc63320b2a7634c707217c89b98ce4c68a377bb04a3f';
+const SIGN_SHA = '203abf8a4b5baccf5b64c0600b879dc7380b9b608c5e0c9e4e7ac0819149269d';
 const REBASE =
   'a later PR that changes the figures must re-baseline the golden file explicitly and say so in its PR';
 const SECTIONS = [

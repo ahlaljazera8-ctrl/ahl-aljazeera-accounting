@@ -395,7 +395,8 @@ test.describe('materials return ui', { concurrency: 1 }, () => {
     assert.match(ownerCash.foreman('f1'), /مرتجع مواد من هذه العهدة: النقد استلمه المالك/);
     const f1views = mount(On, store);
     const card = f1views.foreman('f1');
-    assert.match(card, /السلف/);
+    const summary = card.slice(0, card.indexOf('<h2>السلف</h2>'));
+    assert.match(summary, /إجمالي المستلم/);
     const spentAt = card.indexOf('<span>مجموع المصروف</span>');
     const spentCell = card.slice(spentAt, card.indexOf('</div>', spentAt));
     assert.match(spentCell, /1,000,000/);
@@ -486,7 +487,7 @@ test.describe('materials return ui', { concurrency: 1 }, () => {
 
   test('U15 golden sha', () => {
     const file = fs.readFileSync(path.join(ROOT, 'tests/golden/sign-snapshots.txt'));
-    assert.equal(sha(file), 'f49bdcc275cff898cb41bc63320b2a7634c707217c89b98ce4c68a377bb04a3f');
+    assert.equal(sha(file), '203abf8a4b5baccf5b64c0600b879dc7380b9b608c5e0c9e4e7ac0819149269d');
   });
 
   test('U16 custody split property', () => {
@@ -680,8 +681,8 @@ test.describe('materials return ui', { concurrency: 1 }, () => {
     assert.equal(aliBlock.includes('آخر مصروف'), false);
     assert.match(aliCard.slice(aliCard.indexOf('حسن')), /آخر مصروف/);
     const off = mount(Off, store);
-    const baseList = '<a class="card proj" href="#foreman/f1"><div class="subhead"><h2>حسن</h2><span class="pill ok">لديه رصيد</span></div><div class="note">آخر مصروف <bdi class="num">2026-12-02</bdi></div><div class="kv"><span>السلف</span><b class="num">1,000,000 د.ع</b></div><div class="kv"><span>مجموع المصروف</span><b class="num">800,000 د.ع</b></div><div class="kv fm-rule hold"><span>المتبقي معه</span><b class="num fm-hold">200,000 د.ع</b></div></a><a class="btn" href="#foremannew">+ خلفة جديد</a><button type="button" class="btn ghost" data-fm="export">تصدير العهدة (CSV)</button>';
-    const baseDetail = '<button type="button" class="mini" data-fm="back">رجوع</button><div class="card"><div class="subhead"><h2>حسن</h2><span class="pill ok">لديه رصيد</span></div><div class="kv"><span>السلف</span><b class="num">1,000,000 د.ع</b></div><div class="kv"><span>مجموع المصروف</span><b class="num">800,000 د.ع</b></div><div class="kv fm-rule hold"><span>المتبقي معه</span><b class="num fm-hold">200,000 د.ع</b></div></div><button type="button" class="btn" data-fm="expense" data-id="f1">+ مصروف من العهدة</button><button type="button" class="btn ghost" data-fm="advance" data-id="f1">+ سلفة جديدة</button><button type="button" class="btn ghost" data-fm="return" data-id="f1">استلام المتبقي (200,000)</button><div class="card"><h2>السلف</h2><div class="entry"><div class="meta"><span>سلفة</span><small><bdi class="num">2026-12-01</bdi></small></div><span class="num ok">1,000,000</span><button type="button" class="mini" data-fm="reverse" data-id="m1">عكس</button></div></div><div class="card"><h2>المصاريف</h2><div class="entry"><div class="meta"><span>سمنت</span><small><bdi class="num">2026-12-01</bdi></small></div><span class="num">−1,000,000</span></div><div class="entry"><div class="meta"><span>مصروف</span><small><bdi class="num">2026-12-02</bdi></small></div><span class="num">200,000</span></div></div>';
+    const baseList = '<a class="card proj" href="#foreman/f1"><div class="subhead"><h2>حسن</h2><span class="pill ok">لديه رصيد</span></div><div class="note">آخر مصروف <bdi class="num">2026-12-02</bdi></div><div class="kv"><span>إجمالي المستلم</span><b class="num">1,000,000 د.ع</b></div><div class="kv"><span>مجموع المصروف</span><b class="num">800,000 د.ع</b></div><div class="kv fm-rule hold"><span>المتبقي معه</span><b class="num fm-hold">200,000 د.ع</b></div></a><a class="btn" href="#foremannew">+ خلفة جديد</a><button type="button" class="btn ghost" data-fm="export">تصدير العهدة (CSV)</button>';
+    const baseDetail = '<button type="button" class="mini" data-fm="back">رجوع</button><div class="card"><div class="subhead"><h2>حسن</h2><span class="pill ok">لديه رصيد</span></div><div class="kv"><span>إجمالي المستلم</span><b class="num">1,000,000 د.ع</b></div><div class="kv"><span>مجموع المصروف</span><b class="num">800,000 د.ع</b></div><div class="kv fm-rule hold"><span>المتبقي معه</span><b class="num fm-hold">200,000 د.ع</b></div></div><button type="button" class="btn" data-fm="expense" data-id="f1">+ مصروف من العهدة</button><button type="button" class="btn ghost" data-fm="advance" data-id="f1">+ سلفة جديدة</button><button type="button" class="btn ghost" data-fm="return" data-id="f1">استلام المتبقي (200,000)</button><div class="card"><h2>السلف</h2><div class="entry"><div class="meta"><span>سلفة</span><small><bdi class="num">2026-12-01</bdi></small></div><span class="num ok">1,000,000</span><button type="button" class="mini" data-fm="reverse" data-id="m1">عكس</button></div></div><div class="card"><h2>المصاريف</h2><div class="entry"><div class="meta"><span>سمنت</span><small><bdi class="num">2026-12-01</bdi></small></div><span class="num">−1,000,000</span></div><div class="entry"><div class="meta"><span>مصروف</span><small><bdi class="num">2026-12-02</bdi></small></div><span class="num">200,000</span></div></div>';
     assert.equal(off.foremen(), baseList);
     assert.equal(off.foreman('f1'), baseDetail);
     const offAli = mount(Off, {
