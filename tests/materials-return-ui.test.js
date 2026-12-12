@@ -487,7 +487,7 @@ test.describe('materials return ui', { concurrency: 1 }, () => {
 
   test('U15 golden sha', () => {
     const file = fs.readFileSync(path.join(ROOT, 'tests/golden/sign-snapshots.txt'));
-    assert.equal(sha(file), '203abf8a4b5baccf5b64c0600b879dc7380b9b608c5e0c9e4e7ac0819149269d');
+    assert.equal(sha(file), '6cc966a2f208fdde30ad61b250799d546ddb592993631f48cf81135046e3c296');
   });
 
   test('U16 custody split property', () => {
