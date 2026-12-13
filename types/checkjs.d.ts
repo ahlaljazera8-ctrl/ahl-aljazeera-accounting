@@ -2420,6 +2420,25 @@ interface ProjectExportForeman {
   remaining: number;
   owedToForeman: number;
   spentHere: number;
+  spentAll: number;
+}
+
+interface ProjectExportForemanMove {
+  id: string;
+  foremanId: string;
+  foremanName: string;
+  kind: ForemanMoveKind;
+  date: string;
+  dateSource: DateSource;
+  amount: number | null;
+  signedAmount: number | null;
+  custodyEffect: number | null;
+  note: string;
+  isReversal: boolean;
+  reversesId: string;
+  reversedById: string;
+  statusKeys: StatusKey[];
+  sortDevice: number;
 }
 
 interface ProjectExportSummary {
@@ -2437,6 +2456,7 @@ interface ProjectExportSummary {
   peopleBasisSum: number;
   balanceDiff: number;
   foremen: ProjectExportForeman[];
+  foremanMoves: ProjectExportForemanMove[];
   contractValue: number | null;
   legacyCards: ProjectExportInput['legacyCards'];
   checks: { receivedRows: number; spentRows: number; dueRows: number; ok: boolean };
