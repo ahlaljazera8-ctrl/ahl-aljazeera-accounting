@@ -4,7 +4,7 @@ const path = require('path');
 const vm = require('vm');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { initializeTestEnvironment, assertSucceeds } = require('@firebase/rules-unit-testing');
+const { initializeTestEnvironment, assertFails, assertSucceeds } = require('@firebase/rules-unit-testing');
 const {
   doc, getDoc, setDoc, serverTimestamp, runTransaction, writeBatch,
   getDocFromServer, getDocsFromServer, collection, query, where, Timestamp,
@@ -101,6 +101,7 @@ async function reseed() {
     });
     await setDoc(doc(d, 'agreements', 'a1'), {
       id: 'a1', partyId: 'p1', projectId: 'pr1', method: 'unit', currency: 'IQD', createdBy: 'owner-1',
+      materials: 'laborOnly',
     });
     const buys = {
       e1: { amount: 1000000, qty: 3000 },
@@ -378,24 +379,174 @@ testSeq('S6-E5 a queued group flushes once and a lost ack adopts', async () => {
   assert.equal(second.failed.length, 0);
 });
 
-testSeq('S6-W8-gap a direct supply on a legacy unit agreement is allowed', async () => {
-  await reseed();
-  const value = h0(10, 1000000, 3000);
-  const batch = writeBatch(db('owner-1'));
-  batch.set(doc(db('owner-1'), 'materialMoves', 'gap1'), {
-    id: 'gap1', move: 'supply', agreementId: 'a1', partyId: 'p1', projectId: 'pr1', purchaseId: 'e1',
-    qty: 10, unit: 'bag', value, deduct: false, txnDate: '2026-12-08',
+const W8_QTY = 10;
+const W8_VALUE = h0(W8_QTY, 1000000, 3000) - h0(0, 1000000, 3000);
+
+/**
+ * @param {boolean} present
+ * @param {string | number | boolean | null | string[]} [materials]
+ */
+async function setAgreementMaterials(present, materials) {
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    const d = ctx.firestore();
+    /** @type {Record<string, unknown>} */
+    const body = {
+      id: 'a1', partyId: 'p1', projectId: 'pr1', method: 'unit', currency: 'IQD', createdBy: 'owner-1',
+    };
+    if (present) body.materials = materials;
+    await setDoc(doc(d, 'agreements', 'a1'), body);
+  });
+}
+
+/**
+ * @param {string} id
+ * @param {'supply' | 'return'} move
+ */
+function w8Move(id, move) {
+  return {
+    id, move, agreementId: 'a1', partyId: 'p1', projectId: 'pr1', purchaseId: 'e1',
+    qty: W8_QTY, unit: 'bag', value: W8_VALUE, deduct: false, txnDate: '2026-12-08',
     createdAtDevice: 1, createdBy: 'owner-1', createdByName: 'Owner', deviceId: 'phone',
     createdAtServer: serverTimestamp(),
-  });
-  batch.set(doc(db('owner-1'), 'purchaseCaps', 'e1'), {
+  };
+}
+
+/**
+ * @param {number} outQty
+ * @param {string} lastOpId
+ */
+function w8Cap(outQty, lastOpId) {
+  return {
     purchaseId: 'e1', projectId: 'pr1', currency: 'IQD', A0: 1000000, N0: 3000,
-    returnedTotal: 0, returnedQty: 0, outQty: 10, lastOpId: 'gap1',
+    returnedTotal: 0, returnedQty: 0, outQty, lastOpId,
     updatedBy: 'owner-1', updatedAtServer: serverTimestamp(),
+  };
+}
+
+/** @param {string} id */
+function commitSupply(id) {
+  const batch = writeBatch(db('owner-1'));
+  batch.set(doc(db('owner-1'), 'materialMoves', id), w8Move(id, 'supply'));
+  batch.set(doc(db('owner-1'), 'purchaseCaps', 'e1'), w8Cap(W8_QTY, id));
+  return batch.commit();
+}
+
+/**
+ * Units already out, so a contractor return is a valid leaf apart from materials.
+ * @param {number} outQty
+ * @param {string} lastOpId
+ */
+async function seedOut(outQty, lastOpId) {
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    const d = ctx.firestore();
+    await setDoc(doc(d, 'purchaseCaps', 'e1'), {
+      purchaseId: 'e1', projectId: 'pr1', currency: 'IQD', A0: 1000000, N0: 3000,
+      returnedTotal: 0, returnedQty: 0, outQty, lastOpId,
+      updatedBy: 'owner-1', updatedAtServer: new Date(),
+    });
   });
+}
+
+/** @param {string} id */
+function commitReturn(id) {
+  const batch = writeBatch(db('owner-1'));
+  batch.set(doc(db('owner-1'), 'materialMoves', id), w8Move(id, 'return'));
+  batch.update(doc(db('owner-1'), 'purchaseCaps', 'e1'), w8Cap(0, id));
+  return batch.commit();
+}
+
+/** @param {string} id */
+async function assertMoveAbsent(id) {
+  assert.equal((await getDoc(doc(db('owner-1'), 'materialMoves', id))).exists(), false);
+}
+
+testSeq('S6-W8-gap closed: W8-D1 a direct supply on a legacy unit agreement is denied', async () => {
+  await reseed();
+  await setAgreementMaterials(false);
+  await assertFails(commitSupply('w8d1'));
+  await assertMoveAbsent('w8d1');
+});
+
+/** @type {Array<[string, string | number | boolean | null | string[]]>} */
+const W8_BAD_MATERIALS = [
+  ['empty', ''],
+  ['null', null],
+  ['other', 'other'],
+  ['LaborOnly', 'LaborOnly'],
+  ['1', 1],
+  ['true', true],
+  ['list', ['laborOnly']],
+];
+
+W8_BAD_MATERIALS.forEach(spec => {
+  const label = spec[0];
+  const materials = spec[1];
+  testSeq('S6-W8-gap closed: W8-D2 supply denied when materials is ' + label, async () => {
+    await reseed();
+    await setAgreementMaterials(true, materials);
+    const id = 'w8d2' + label;
+    await assertFails(commitSupply(id));
+    await assertMoveAbsent(id);
+  });
+});
+
+testSeq('S6-W8-gap closed: W8-D3 a contractor return on a legacy unit agreement is denied', async () => {
+  await reseed();
+  await setAgreementMaterials(false);
+  await seedOut(W8_QTY, 'seed');
+  await assertFails(commitReturn('w8d3'));
+  await assertMoveAbsent('w8d3');
+});
+
+testSeq('S6-W8-gap closed: W8-A1 a direct supply on laborOnly is allowed', async () => {
+  await reseed();
+  await setAgreementMaterials(true, 'laborOnly');
+  await assertSucceeds(commitSupply('w8a1'));
+  assert.equal((await getDoc(doc(db('owner-1'), 'materialMoves', 'w8a1'))).exists(), true);
+});
+
+testSeq('S6-W8-gap closed: W8-A2 a direct supply on withMaterials is allowed', async () => {
+  await reseed();
+  await setAgreementMaterials(true, 'withMaterials');
+  await assertSucceeds(commitSupply('w8a2'));
+  assert.equal((await getDoc(doc(db('owner-1'), 'materialMoves', 'w8a2'))).exists(), true);
+});
+
+testSeq('S6-W8-gap closed: W8-A3 a contractor return on withMaterials is allowed', async () => {
+  await reseed();
+  await setAgreementMaterials(true, 'withMaterials');
+  await seedOut(W8_QTY, 'seed');
+  await assertSucceeds(commitReturn('w8a3'));
+  assert.equal((await getDoc(doc(db('owner-1'), 'materialMoves', 'w8a3'))).exists(), true);
+});
+
+testSeq('S6-W8-gap closed: W8-Q4 a reversal of a legacy supply succeeds', async () => {
+  await reseed();
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    const d = ctx.firestore();
+    await setDoc(doc(d, 'agreements', 'a1'), {
+      id: 'a1', partyId: 'p1', projectId: 'pr1', method: 'unit', currency: 'IQD', createdBy: 'owner-1',
+    });
+    await setDoc(doc(d, 'materialMoves', 'leg1'), {
+      id: 'leg1', move: 'supply', agreementId: 'a1', partyId: 'p1', projectId: 'pr1', purchaseId: 'e1',
+      qty: W8_QTY, unit: 'bag', value: W8_VALUE, deduct: false, txnDate: '2026-12-08',
+      createdAtDevice: 1, createdBy: 'owner-1', createdByName: 'Owner', deviceId: 'phone',
+      createdAtServer: new Date(),
+    });
+    await setDoc(doc(d, 'purchaseCaps', 'e1'), {
+      purchaseId: 'e1', projectId: 'pr1', currency: 'IQD', A0: 1000000, N0: 3000,
+      returnedTotal: 0, returnedQty: 0, outQty: W8_QTY, lastOpId: 'leg1',
+      updatedBy: 'owner-1', updatedAtServer: new Date(),
+    });
+  });
+  const batch = writeBatch(db('owner-1'));
+  batch.set(doc(db('owner-1'), 'materialMoves', 'rev_leg1'), {
+    id: 'rev_leg1', move: 'supply', agreementId: 'a1', partyId: 'p1', projectId: 'pr1', purchaseId: 'e1',
+    qty: W8_QTY, unit: 'bag', value: W8_VALUE, deduct: false, txnDate: '2026-12-08',
+    createdAtDevice: 2, createdBy: 'owner-1', createdByName: 'Owner', deviceId: 'phone',
+    createdAtServer: serverTimestamp(), reversesId: 'leg1', reversalReason: 'legacy undo',
+  });
+  batch.update(doc(db('owner-1'), 'purchaseCaps', 'e1'), w8Cap(0, 'rev_leg1'));
   await assertSucceeds(batch.commit());
-  const row = await getDoc(doc(db('owner-1'), 'materialMoves', 'gap1'));
-  assert.equal(row.exists(), true);
-  const agreement = await getDoc(doc(db('owner-1'), 'agreements', 'a1'));
-  assert.equal(agreement.data().materials, undefined);
+  assert.equal((await getDoc(doc(db('owner-1'), 'materialMoves', 'rev_leg1'))).exists(), true);
 });

@@ -1398,6 +1398,7 @@ service cloud.firestore {
           && qtyOk(r.qty)
           && (!('groupId' in r) || r.id == r.groupId || (r.groupSize >= 2 && r.id == r.groupId + '_2') || (r.groupSize == 3 && r.id == r.groupId + '_3'))
           && agreement.method == 'unit' && agreement.partyId == r.partyId && agreement.projectId == r.projectId
+          && (agreement.get('materials', '') == 'laborOnly' || agreement.get('materials', '') == 'withMaterials')
           && !exists(agreementPath('rev_' + r.agreementId))
           && purchase.entryType == 'materials' && purchase.direction == 'expense' && purchase.isReversal == false
           && purchase.projectId == r.projectId && r.unit == purchase.get('unit', null)

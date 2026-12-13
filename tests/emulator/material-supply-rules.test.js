@@ -56,7 +56,7 @@ test.before(async () => {
     });
     await setDoc(doc(db, 'agreements', 'a1'), {
       id: 'a1', partyId: 'p1', projectId: 'pr1', method: 'unit', unitName: 'bag',
-      unitQty: 100, unitRate: 10, currency: 'IQD', createdBy: 'owner-1',
+      unitQty: 100, unitRate: 10, currency: 'IQD', createdBy: 'owner-1', materials: 'laborOnly',
     });
   });
 });
@@ -164,6 +164,7 @@ async function reseed(extra) {
     await setDoc(doc(d, 'projects', 'pr2'), projectDoc('pr2'));
     await setDoc(doc(d, 'agreements', 'a1'), {
       id: 'a1', partyId: 'p1', projectId: 'pr1', method: 'unit', currency: 'IQD', createdBy: 'owner-1',
+      materials: 'laborOnly',
     });
     for (const id of Object.keys(BUY)) {
       const spec = BUY[id];

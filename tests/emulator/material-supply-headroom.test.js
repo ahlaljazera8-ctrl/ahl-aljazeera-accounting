@@ -192,6 +192,7 @@ test.before(async () => {
     });
     await setDoc(doc(d, 'agreements', 'a1'), {
       id: 'a1', partyId: 'p1', projectId: 'pr1', method: 'unit', currency: 'IQD', createdBy: OWNER,
+      materials: 'laborOnly',
     });
     const buys = {
       e1: [1000000, 3000], e2: [500000, 100], e3: [90000, 30],
