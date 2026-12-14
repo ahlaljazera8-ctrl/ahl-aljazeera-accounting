@@ -117,6 +117,7 @@ async function reseed() {
     });
     await setDoc(doc(d, 'agreements', 'a1'), {
       id: 'a1', partyId: 'p1', projectId: 'pr1', method: 'unit', currency: 'IQD', createdBy: 'owner-1',
+      materials: 'laborOnly',
     });
     const buys = {
       e1: { amount: 1000000, qty: 3000 },
