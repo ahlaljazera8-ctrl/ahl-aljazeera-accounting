@@ -68,6 +68,62 @@
   }
 
   /**
+   * One left for a purchase. Null when the left check does not apply:
+   * no purchase, no usable quantity, or a reversed purchase.
+   * moneyLeft uses stored line amounts. unitPrice is a display hint only.
+   * @param {{ purchase?: object | null, purchases?: readonly object[] | null, moves?: readonly MaterialMove[] | null, syncErrors?: Readonly<Record<string, unknown>> | null } | null | undefined} input
+   * @returns {PurchaseLeft | null}
+   */
+  function purchaseLeft(input) {
+    if (!input) return null;
+    const purchase = input.purchase;
+    const purchases = input.purchases;
+    const moves = input.moves;
+    const syncErrors = input.syncErrors;
+    if (!purchase || !purchaseHasQty(purchase) || purchaseIsReversed(purchase, purchases)) return null;
+    const basis = purchaseBasis(purchase);
+    const id = /** @type {{ id?: unknown }} */ (purchase).id;
+    const purchaseId = typeof id === 'string' ? id : '';
+    const live = purchaseLiveQty(purchaseId, moves, syncErrors);
+    const vendor = vendorReturnQty(purchaseId, purchases, syncErrors);
+    let supplyValue = 0;
+    let returnValue = 0;
+    let vendorAmount = 0;
+    let pending = false;
+    for (const row of /** @type {MaterialMove[]} */ (unreversedRows(moves, syncErrors))) {
+      if (row.purchaseId !== purchaseId) continue;
+      if (row.move !== 'supply' && row.move !== 'return') continue;
+      if (typeof row.reversesId === 'string' && row.reversesId) continue;
+      if (!isSafeInt(row.qty, 1, MAX_QTY)) continue;
+      if (isSafeInt(row.value, 0, MAX_AMOUNT)) {
+        if (row.move === 'supply') supplyValue += row.value;
+        else returnValue += row.value;
+      }
+      if (row.createdAtServer === null) pending = true;
+    }
+    for (const row of unreversedRows(purchases, syncErrors)) {
+      const item = /** @type {{ isReversal?: unknown, returnsEntryId?: unknown, entryType?: unknown, amount?: unknown, createdAtServer?: unknown }} */ (row);
+      if (item.isReversal === true) continue;
+      if (item.returnsEntryId !== purchaseId) continue;
+      if (item.entryType !== 'materialReturn') continue;
+      if (isSafeInt(/** @type {number} */ (item.amount), 0, MAX_AMOUNT)) vendorAmount += /** @type {number} */ (item.amount);
+      if (item.createdAtServer === null) pending = true;
+    }
+    const moneyLeft = basis.A0 - supplyValue + returnValue - vendorAmount;
+    return {
+      N0: basis.N0,
+      vendor,
+      supplied: live.supplied,
+      returned: live.returned,
+      left: basis.N0 - vendor - live.supplied + live.returned,
+      unitPrice: basis.N0 >= 1 ? Math.round(basis.A0 / basis.N0) : null,
+      moneyLeft,
+      moneyNegative: moneyLeft < 0,
+      pending,
+    };
+  }
+
+  /**
    * H0(x) = round-half-up(x * A0 / N0) = floor((2*x*A0 + N0) / (2*N0)).
    * @param {number} x
    * @param {number} A0
@@ -962,13 +1018,10 @@
     if (!purchase) hits.push('purchaseMissing');
     else if (!purchaseHasQty(purchase)) hits.push('noQty');
     if (purchase && purchaseIsReversed(purchase, purchases)) hits.push('purchaseReversed');
-    if (purchase && purchaseHasQty(purchase) && !purchaseIsReversed(purchase, purchases)) {
-      const basis = purchaseBasis(purchase);
-      const live = purchaseLiveQty(/** @type {{ id?: string }} */ (purchase).id || '', moves, syncErrors);
-      const vendor = vendorReturnQty(/** @type {{ id?: string }} */ (purchase).id || '', purchases, syncErrors);
-      const left = basis.N0 - vendor - live.supplied + live.returned;
-      if (left <= 0) hits.push('nothingLeft');
-      else if (typeof qty === 'number' && qty > left) hits.push('overPurchase');
+    const state = purchaseLeft({ purchase, purchases, moves, syncErrors });
+    if (state) {
+      if (state.left <= 0) hits.push('nothingLeft');
+      else if (typeof qty === 'number' && qty > state.left) hits.push('overPurchase');
     }
     return orderedCodes(hits, SUPPLY_REFUSALS);
   }
@@ -1217,9 +1270,9 @@
   function buildMoveReversal(input) {
     const source = input && input.rows;
     const rows = Array.isArray(source) ? source.filter(row => row && typeof row.id === 'string') : [];
-    if (!rows.length) return { ok: false, codes: ['laterMoves'] };
+    if (!rows.length) return { ok: false, codes: ['noRows'] };
     const reason = input && input.reversalReason;
-    if (typeof reason !== 'string' || reason.length < 1 || reason.length > 500) return { ok: false, codes: ['laterMoves'] };
+    if (typeof reason !== 'string' || reason.length < 1 || reason.length > 500) return { ok: false, codes: ['noReason'] };
     const head = rows[0];
     if (head.move === 'supply' && supplyReached(input && input.moves, head, input && input.syncErrors, input && input.txns, input && input.agreement)) {
       return { ok: false, codes: ['laterMoves'] };
@@ -1279,6 +1332,7 @@
     MAX_AMOUNT,
     MAX_QTY,
     purchaseBasis,
+    purchaseLeft,
     H0,
     previewValue,
     returnValue,

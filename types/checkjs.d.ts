@@ -158,6 +158,10 @@ interface SyncStatusApi {
   FB_VER: string;
   FIRESTORE_URL: string;
   REJECTED: string;
+  MOVE_OVER: string;
+  MOVE_OUT: string;
+  MOVE_PARTIAL: string;
+  moveRefusalMessage(reason: string): string | null;
   CONFLICT: string;
   UNVERIFIED: string;
   PROJECT_DELETED: string;
@@ -1969,7 +1973,9 @@ type SupplyCode =
   | 'roundLine'
   | 'notFinal'
   | 'partialGroup'
-  | 'samePurchaseTwice';
+  | 'samePurchaseTwice'
+  | 'noRows'
+  | 'noReason';
 
 interface SupplyBuildInput {
   agreement?: {
@@ -2150,11 +2156,48 @@ interface ReturnInput {
   syncErrors?: Readonly<Record<string, unknown>> | null;
 }
 
+interface PurchaseLeft {
+  N0: number;
+  vendor: number;
+  supplied: number;
+  returned: number;
+  left: number;
+  unitPrice: number | null;
+  moneyLeft: number | null;
+  moneyNegative: boolean;
+  pending: boolean;
+}
+
+interface TextCtx {
+  excess?: number;
+  unit?: string;
+  supplyDate?: string;
+  purchaseLabel?: string;
+  purchaseDate?: string;
+}
+
+interface SupplyUiApi {
+  SUPPLY_TEXT: Readonly<Record<string, string>>;
+  QTY_INVALID: string;
+  textOf(code: string, ctx?: TextCtx): string;
+}
+
 interface MaterialSupplyApi {
   ROUND_LINE: number;
   MAX_AMOUNT: number;
   MAX_QTY: number;
   purchaseBasis(purchase: object | null | undefined): PurchaseBasis;
+  purchaseLeft(
+    input:
+      | {
+          purchase?: object | null;
+          purchases?: readonly object[] | null;
+          moves?: readonly MaterialMove[] | null;
+          syncErrors?: Readonly<Record<string, unknown>> | null;
+        }
+      | null
+      | undefined,
+  ): PurchaseLeft | null;
   H0(x: number, A0: number, N0: number): { value: number; errors: string[] };
   previewValue(out: number, q: number, A0: number, N0: number): { value: number; errors: string[] };
   returnValue(out: number, q: number, A0: number, N0: number): { value: number; errors: string[] };
@@ -2489,6 +2532,7 @@ interface Window {
   ProjectExport?: ProjectExportApi;
   Accounts: AccountsApi;
   MaterialSupply: MaterialSupplyApi;
+  SupplyUi?: SupplyUiApi;
   AJ: any;
   FIREBASE_CONFIG: any;
   Sync: SyncApi;

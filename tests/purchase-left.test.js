@@ -24,7 +24,7 @@ function purchase(extra) {
  * @param {Record<string, unknown>} [extra]
  */
 function move(id, extra) {
-  return Object.assign({
+  return /** @type {MaterialMove} */ (Object.assign({
     id,
     docType: 'materialMove',
     move: 'supply',
@@ -35,7 +35,7 @@ function move(id, extra) {
     value: 0,
     txnDate: '2026-12-01',
     createdAtServer: 1,
-  }, extra || {});
+  }, extra || {}));
 }
 
 /**
@@ -61,9 +61,9 @@ function ask(spec) {
   assert.equal(typeof MS.purchaseLeft, 'function');
   const row = spec.purchase;
   return MS.purchaseLeft({
-    purchase: row,
+    purchase: /** @type {object | null} */ (row || null),
     purchases: /** @type {readonly object[]} */ (spec.purchases || (row ? [row] : [])),
-    moves: /** @type {readonly object[]} */ (spec.moves || []),
+    moves: /** @type {readonly MaterialMove[]} */ (spec.moves || []),
     syncErrors: /** @type {Readonly<Record<string, unknown>>} */ (spec.syncErrors || {}),
   });
 }
@@ -86,7 +86,7 @@ function supply(row, moves, qty, purchases) {
     },
     purchase: row,
     purchases: purchases || [row],
-    moves,
+    moves: /** @type {readonly MaterialMove[]} */ (moves),
     syncErrors: {},
     qty,
     txnDate: '2026-12-08',
@@ -256,7 +256,7 @@ test('P6 supplyRefusalCodes follows purchaseLeft', () => {
       assert.ok(got.left > 0 && spec.qty <= got.left);
     } else {
       assert.equal(built.ok, false);
-      if (!built.ok) assert.ok(built.codes.includes(spec.code));
+      if (!built.ok) assert.ok(built.codes.includes(/** @type {SupplyCode} */ (spec.code)));
       if (spec.code === 'nothingLeft') assert.ok(got.left <= 0);
       if (spec.code === 'overPurchase') assert.ok(got.left > 0 && spec.qty > got.left);
     }
@@ -370,7 +370,7 @@ test('U-S9 buildMoveReversal names noRows and noReason, and still names laterMov
     rows: [supplyRow],
     moves: [supplyRow, later],
     reversalReason: 'wrong',
-    agreement: { id: 'ag', method: 'unit', materials: 'withMaterials', unitName: 'قطعة' },
+    agreement: { id: 'ag', method: 'unit', unitName: 'قطعة' },
     txns: [],
   });
   assert.equal(blocked.ok, false);

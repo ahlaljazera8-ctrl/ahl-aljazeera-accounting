@@ -261,8 +261,9 @@ function capture() {
   load(sandbox, 'render.js', src => src + '\nglobalThis.__views = views;\n');
   const views = box.__views;
   const model = box.AccountsView.modelFor(owner);
-  const cards = data.agreements
-    .map((/** @type {object} */ row) =>
+  const agreements = /** @type {readonly object[]} */ (data.agreements);
+  const cards = agreements
+    .map(row =>
       '<div class="card">' +
       box.AccountsView.agreementCardBody(row, { parties: data.parties, projects: data.projects, mark: '' }) +
       '</div>',

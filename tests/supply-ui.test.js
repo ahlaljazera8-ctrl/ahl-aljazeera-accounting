@@ -109,6 +109,11 @@ function loadUi() {
   return require('../public/supply-ui.js');
 }
 
+/** @returns {Record<string, unknown>} */
+function host() {
+  return /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (globalThis));
+}
+
 /** @returns {string[]} */
 function supplyCodes() {
   const src = fs.readFileSync(path.join(ROOT, 'types/checkjs.d.ts'), 'utf8');
@@ -200,8 +205,9 @@ test('U-S1 every SupplyCode maps to its entry, and unknown codes use the fallbac
   assert.deepEqual([...codes].sort(), Object.keys(CODE_KEY).sort());
   const Ui = loadUi();
   const Status = require('../public/sync-status.js');
-  const previous = globalThis.SyncStatus;
-  globalThis.SyncStatus = Status;
+  const page = host();
+  const previous = page.SyncStatus;
+  page.SyncStatus = Status;
   try {
     for (const code of codes) {
       const key = CODE_KEY[code];
@@ -225,15 +231,16 @@ test('U-S1 every SupplyCode maps to its entry, and unknown codes use the fallbac
     assert.equal(Ui.textOf('fallback'), FALLBACK);
     assert.notEqual(Ui.textOf('not-a-code'), null);
   } finally {
-    if (previous === undefined) delete globalThis.SyncStatus;
-    else globalThis.SyncStatus = previous;
+    if (previous === undefined) delete page.SyncStatus;
+    else page.SyncStatus = previous;
   }
 });
 
 test('row 19 and row 45 fill their slots and do not invent a sentence', () => {
   const Ledger = require('../public/ledger.js');
-  const previous = globalThis.Ledger;
-  globalThis.Ledger = Ledger;
+  const page = host();
+  const previous = page.Ledger;
+  page.Ledger = Ledger;
   try {
     const Ui = loadUi();
     const excess = Ui.textOf('excess', { excess: 1000, unit: 'طابوقة' });
@@ -245,25 +252,26 @@ test('row 19 and row 45 fill their slots and do not invent a sentence', () => {
     });
     assert.equal(placed, 'انحسب من تجهيز يوم 2026-12-01 لأن الشراء طابوق 2026-10-02 انستهلك');
   } finally {
-    if (previous === undefined) delete globalThis.Ledger;
-    else globalThis.Ledger = previous;
+    if (previous === undefined) delete page.Ledger;
+    else page.Ledger = previous;
   }
 });
 
 test('partialGroup reads SyncStatus at call time and falls back when it is absent', () => {
   const Ui = loadUi();
   const Status = require('../public/sync-status.js');
-  const previous = globalThis.SyncStatus;
-  delete globalThis.SyncStatus;
+  const page = host();
+  const previous = page.SyncStatus;
+  delete page.SyncStatus;
   try {
     assert.equal(Ui.textOf('partialGroup'), FALLBACK);
-    globalThis.SyncStatus = {};
+    page.SyncStatus = {};
     assert.equal(Ui.textOf('partialGroup'), FALLBACK);
-    globalThis.SyncStatus = Status;
+    page.SyncStatus = Status;
     assert.equal(Ui.textOf('partialGroup'), PIN.find(row => row.entry === '54').text);
   } finally {
-    if (previous === undefined) delete globalThis.SyncStatus;
-    else globalThis.SyncStatus = previous;
+    if (previous === undefined) delete page.SyncStatus;
+    else page.SyncStatus = previous;
   }
 });
 
