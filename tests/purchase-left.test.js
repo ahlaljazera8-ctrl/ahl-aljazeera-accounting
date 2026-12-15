@@ -238,6 +238,16 @@ test('P5 the unit-price hint rounds half up', () => {
   if (!got) return;
   assert.equal(got.unitPrice, 156);
   assert.equal(got.N0, 16000);
+  // Exact halves. Math.round(3/2) is 2 and Math.round(10/4) is 3.
+  // Math.floor of those quotients is 1 and 2, so a floor mutant fails here.
+  const half = ask({ purchase: purchase({ id: 'half', qty: 2, amount: 3 }) });
+  const halfTen = ask({ purchase: purchase({ id: 'half-ten', qty: 4, amount: 10 }) });
+  assert.ok(half && halfTen);
+  if (!half || !halfTen) return;
+  assert.equal(half.unitPrice, 2);
+  assert.equal(half.N0, 2);
+  assert.equal(halfTen.unitPrice, 3);
+  assert.equal(halfTen.N0, 4);
 });
 
 test('P6 supplyRefusalCodes follows purchaseLeft', () => {
