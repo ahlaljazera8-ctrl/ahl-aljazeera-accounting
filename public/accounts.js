@@ -568,12 +568,23 @@
   }
 
   /**
+   * @returns {string}
+   */
+  function supplyLabelNow() {
+    const bag = /** @type {{ SupplyUi?: { statementLabel?: () => string } }} */ (globalThis);
+    const ui = bag.SupplyUi;
+    if (!ui || typeof ui.statementLabel !== 'function') return '';
+    const label = ui.statementLabel();
+    return typeof label === 'string' ? label : '';
+  }
+
+  /**
    * @returns {readonly { key: string, label: string, sign: number, entersClosing: boolean, source: string }[]}
    */
   function figuresNow() {
     if (!supplyOn()) return FIGURES;
     const out = FIGURES.slice();
-    out.splice(2, 0, { key: SUPPLY_LINE_KEY, label: '', sign: -1, entersClosing: true, source: SUPPLY_LINE_KEY });
+    out.splice(2, 0, { key: SUPPLY_LINE_KEY, label: supplyLabelNow(), sign: -1, entersClosing: true, source: SUPPLY_LINE_KEY });
     return out;
   }
 

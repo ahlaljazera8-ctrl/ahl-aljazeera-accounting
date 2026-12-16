@@ -850,6 +850,74 @@
     for (const action of actions) AccountActions.push(action);
   }
 
+  let qtyBound = false;
+
+  /**
+   * @returns {SupplyViewBag}
+   */
+  function supplyBag() {
+    const txns = /** @type {FoldDoc[]} */ (/** @type {unknown} */ (rows(K.accountTxns)));
+    const errors = /** @type {Readonly<Record<string, unknown>>} */ (syncErrors());
+    /** @type {object[]} */
+    const purchases = [];
+    for (const row of rows(K.entries)) {
+      if (row && row.entryType === 'materials') purchases.push(row);
+    }
+    return {
+      moves: /** @type {MaterialMove[]} */ (/** @type {unknown} */ (rows(K.materialMoves))),
+      purchases,
+      txns,
+      syncErrors: errors,
+      index: Accounts.rowIndex(txns, errors),
+      agreements: /** @type {AgreementRow[]} */ (/** @type {unknown} */ (rows(K.agreements))),
+    };
+  }
+
+  /**
+   * @returns {AccountsViewApi | undefined}
+   */
+  function viewAtCall() {
+    return (/** @type {Window} */ (/** @type {unknown} */ (globalThis))).AccountsView;
+  }
+
+  /**
+   * @param {StoredAgreement} agreement
+   * @param {number} typed
+   * @returns {string}
+   */
+  function measureWarn(agreement, typed) {
+    const view = viewAtCall();
+    if (!view || typeof view.measureWarningText !== 'function') return '';
+    return view.measureWarningText(/** @type {AgreementRow} */ (agreement), supplyBag(), typed);
+  }
+
+  /**
+   * @param {StoredAgreement} agreement
+   * @returns {string}
+   */
+  function supplyCardBlock(agreement) {
+    if (!supplyOn()) return '';
+    const view = viewAtCall();
+    if (!view || typeof view.supplyCardHtml !== 'function') return '';
+    return view.supplyCardHtml(/** @type {AgreementRow} */ (agreement), supplyBag());
+  }
+
+  function bindQtyPreview() {
+    if (qtyBound || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    qtyBound = true;
+    document.addEventListener('input', event => {
+      if (!supplyOn()) return;
+      const target = event && /** @type {HTMLInputElement | null} */ (event.target);
+      if (!target || target.id !== 'cw-qty') return;
+      const node = typeof document.getElementById === 'function' ? document.getElementById('su-w1') : null;
+      if (!node) return;
+      const agreement = storedAgreement(screen.arg);
+      if (!agreement) return;
+      const typed = digits(target.value || '');
+      node.textContent = measureWarn(agreement, typed == null ? 0 : typed);
+    });
+  }
+
   /**
    * @param {RenderApi} api
    */
@@ -862,6 +930,7 @@
     api.views.contractor = arg => contractorHtml(arg || '');
     api.titles.contractor = 'مقاول';
     register();
+    bindQtyPreview();
   }
 
   function contractorGlyph() {
@@ -1075,7 +1144,8 @@
         : '';
       let input = '';
       if (agreement.method === 'unit') {
-        input = '<label class="field">كمية منجزة<input id="cw-qty" class="full" inputmode="numeric"></label><div class="kv"><span>الوحدة</span><b>' + esc(agreement.unitName || '') + '</b></div>';
+        const warn = supplyOn() ? '<div id="su-w1" class="note">' + esc(measureWarn(agreement, 0)) + '</div>' : '';
+        input = '<label class="field">كمية منجزة<input id="cw-qty" class="full" inputmode="numeric"></label>' + warn + '<div class="kv"><span>الوحدة</span><b>' + esc(agreement.unitName || '') + '</b></div>';
       } else if (agreement.method === 'daily') {
         input = '<label class="field">أيام معتمدة<input id="cw-days" class="full" inputmode="numeric"></label>';
       } else if (agreement.method === 'milestone') {
@@ -1086,8 +1156,10 @@
         '<div class="card"><h2>تسجيل عمل منجز</h2>' + gen + input + qtyLine +
         '<button type="button" class="btn" id="act-labor-qty">حفظ</button></div>';
       if (offered && !approved) {
+        const warn = supplyOn() ? '<div id="su-w1-approval" class="note">' + esc(measureWarn(agreement, 0)) + '</div>' : '';
         work +=
           '<div class="card"><h2>اعتماد قياس العمل</h2><div class="note">بعد الحفظ تصبح الحالة: معتمد</div>' +
+          warn +
           '<button type="button" class="btn" id="act-approve-labor">حفظ</button></div>';
       }
     }
@@ -1106,7 +1178,7 @@
       '<button type="button" class="mini" id="back-contractor">رجوع</button>' +
       '<div class="card">' + agreementCard(agreement, cancelled ? '<small>معكوس</small>' : '') +
       notes.map(note => '<div class="note">' + esc(note) + '</div>').join('') +
-      refuseNote + rejectNote + '</div>' + work + cancel +
+      refuseNote + rejectNote + '</div>' + supplyCardBlock(agreement) + work + cancel +
       '<div id="cw-msg" class="msg">' + esc(screen.msg || '') + '</div>'
     );
   }

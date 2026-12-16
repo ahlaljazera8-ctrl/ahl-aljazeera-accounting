@@ -1222,12 +1222,40 @@ test('S5-X6 five hundred supply rows keep the hand-counted deduction', () => {
 
 test('S5-X7 a flipped flag literal must not ship an empty label or a render skip', () => {
   const ledger = fs.readFileSync(path.join(PUBLIC, 'ledger.js'), 'utf8');
-  if (!ledger.includes('const SUPPLY_ON = true;')) return;
-  const accounts = fs.readFileSync(path.join(PUBLIC, 'accounts.js'), 'utf8');
-  const statement = fs.readFileSync(path.join(PUBLIC, 'accounts-statement.js'), 'utf8');
-  const view = fs.readFileSync(path.join(PUBLIC, 'accounts-view.js'), 'utf8');
-  assert.equal(accounts.includes("label: ''"), false);
-  assert.equal(statement.includes("label: ''"), false);
-  assert.equal(view.includes('SUPPLY_LINE_KEY'), false);
-  assert.equal(statement.includes('SUPPLY_LINE_KEY'), false);
+  if (ledger.includes('const SUPPLY_ON = true;')) {
+    const accounts = fs.readFileSync(path.join(PUBLIC, 'accounts.js'), 'utf8');
+    const statement = fs.readFileSync(path.join(PUBLIC, 'accounts-statement.js'), 'utf8');
+    const view = fs.readFileSync(path.join(PUBLIC, 'accounts-view.js'), 'utf8');
+    assert.equal(accounts.includes("label: ''"), false);
+    assert.equal(statement.includes("label: ''"), false);
+    assert.equal(view.includes('SUPPLY_LINE_KEY'), false);
+    assert.equal(statement.includes('SUPPLY_LINE_KEY'), false);
+  }
+  const ROW18 = 'مواد مخصومة من المستخلص';
+  const prevLedger = g.Ledger;
+  const prevUi = g.SupplyUi;
+  function lineLabel() {
+    const rows = Accounts.FIGURES;
+    const line = rows.find(row => row.key === 'supplyDeducted');
+    assert.ok(line);
+    return line.label;
+  }
+  g.Ledger = onLedger;
+  g.SupplyUi = require('../public/supply-ui.js');
+  try {
+    assert.equal(lineLabel(), ROW18);
+  } finally {
+    g.Ledger = prevLedger;
+    if (prevUi === undefined) delete g.SupplyUi;
+    else g.SupplyUi = prevUi;
+  }
+  g.Ledger = onLedger;
+  delete g.SupplyUi;
+  try {
+    assert.equal(lineLabel(), '');
+  } finally {
+    g.Ledger = prevLedger;
+    if (prevUi === undefined) delete g.SupplyUi;
+    else g.SupplyUi = prevUi;
+  }
 });

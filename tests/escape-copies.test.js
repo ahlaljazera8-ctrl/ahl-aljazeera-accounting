@@ -28,6 +28,7 @@ const COPIES = {
   'receipt-photo.js': 'full',
   'render.js': 'full',
   'sync-status.js': 'full',
+  'supply-ui.js': 'full',
 };
 
 /**
