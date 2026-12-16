@@ -157,7 +157,27 @@
     const text = value == null ? '' : String(value);
     const dom = page().DomSafe;
     if (dom && typeof dom.escapeHtml === 'function') return dom.escapeHtml(text);
-    return text;
+    const quote = String.fromCharCode(34);
+    const apos = String.fromCharCode(39);
+    return text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(new RegExp(quote, 'g'), '&quot;')
+      .replace(new RegExp(apos, 'g'), '&#39;');
+  }
+
+  /**
+   * Direction words and the dinar suffix already live on AccountStatement.balanceSentence.
+   * @param {number} net
+   * @returns {{ label: string, direction: string, amountText: string } | null}
+   */
+  function spoken(net) {
+    const st = page().AccountStatement;
+    if (!st || typeof st.balanceSentence !== 'function') return null;
+    const line = st.balanceSentence(net);
+    if (!line || typeof line.amountText !== 'string' || typeof line.label !== 'string') return null;
+    return { label: line.label, direction: typeof line.direction === 'string' ? line.direction : '', amountText: line.amountText };
   }
 
   /**
@@ -165,10 +185,9 @@
    * @returns {string}
    */
   function directionLine(net) {
-    const amount = fmt(Math.abs(net));
-    if (net < 0) return 'مستحق عليه' + ' ' + amount + ' ' + 'د.ع';
-    if (net > 0) return 'مستحق له' + ' ' + amount + ' ' + 'د.ع';
-    return fmt(0) + ' ' + 'د.ع';
+    const line = spoken(net);
+    if (!line) return fmt(Math.abs(net));
+    return line.direction ? line.direction + ' ' + line.amountText : line.amountText;
   }
 
   /**
@@ -176,7 +195,9 @@
    * @returns {string}
    */
   function money(amount) {
-    return fmt(amount) + ' ' + 'د.ع';
+    const line = spoken(typeof amount === 'number' ? Math.abs(amount) : 0);
+    if (line) return line.amountText;
+    return fmt(amount);
   }
 
   /**
@@ -285,7 +306,8 @@
       status.push({ label: SUPPLY_TEXT.totalPaid, value: money(b.payments || 0) });
       status.push({ label: SUPPLY_TEXT.deductedFromStatement, value: money(b.supplyDeducted || 0) });
     }
-    status.push({ label: 'الرصيد المستحق', value: directionLine(b.net || 0) });
+    const owed = spoken(0);
+    status.push({ label: owed ? owed.label : '', value: directionLine(b.net || 0) });
     /** @type {string[]} */
     const warnings = [];
     if (p.unitMatches && typeof p.excessQty === 'number' && p.excessQty > 0 && unit) {

@@ -107,6 +107,14 @@ function withLedger(exports, fn) {
  * @param {string} materials
  * @param {string} [unitName]
  */
+/**
+ * @param {object} value
+ * @returns {any}
+ */
+function box(value) {
+  return value;
+}
+
 function agreement(materials, unitName) {
   return /** @type {any} */ ({
     id: 'ag-1',
@@ -414,6 +422,193 @@ test('U-S12 the statement shows the row 18 label, the memo, and fails closed wit
       g.SupplyUi = prev;
     }
   });
+});
+
+test('E1 a project statement shows each supply extra once, and the row 18 line stays in both', () => {
+  withLedger(onLedger, () => {
+    resetStore();
+    const unit = 'u';
+    const ag = agreement('withMaterials', unit);
+    const purchases = [
+      purchaseRow({ id: 'pR', amount: 1, qty: 2, description: 'رمل', entryDate: '2026-01-01', unit }),
+      purchaseRow({ id: 'pL', amount: 1000, qty: 10, description: 'طابوق', entryDate: '2026-01-01', unit }),
+      purchaseRow({ id: 'pE', amount: 500, qty: 5, description: 'سمنت', entryDate: '2026-01-01', unit }),
+    ];
+    const supplies = [
+      supplyRow({ id: 'sR', purchaseId: 'pR', qty: 1, unit, value: 4, txnDate: '2026-01-02', createdAtServer: 1 }),
+      supplyRow({ id: 'sL', purchaseId: 'pL', qty: 10, unit, value: 1000, txnDate: '2026-01-03', createdAtServer: 2 }),
+    ];
+    const built = MS.buildContractorReturn({
+      agreement: ag, purchases, moves: supplies, txns: [], syncErrors: {}, q: 1,
+      txnDate: '2026-01-06', id: 'retP', enteredPurchaseId: 'pE',
+    });
+    assert.equal(built.ok, true);
+    const unplaced = supplyRow({
+      id: 'retU', move: 'return', purchaseId: 'none', qty: 5, unit, value: 1, txnDate: '2026-01-07', createdAtServer: null,
+    });
+    const txns = labor(10, 1, '2026-01-04');
+    store.agreements = [ag];
+    store.entries = purchases;
+    store.materialMoves = supplies.concat(built.rows, [unplaced]);
+    store.accountTxns = txns;
+    const statement = Statement.periodStatement({
+      docs: txns, approvals: [], syncErrors: {}, outbox: [],
+      partyId: PARTY, projectId: JOB, periodKind: 'month',
+      periodStart: '2026-01-01', periodEnd: '2026-01-31', today: '2026-12-16',
+    });
+    assert.ok(statement);
+    const cardHtml = Statement.statementCardHtml(statement, { supplyExtras: false });
+    const must = Statement.mustakhlasHtml(statement);
+    const both = cardHtml + must;
+    for (const attr of ['data-su-memo', 'data-su-final', 'data-su-round', 'data-su-w16', 'data-su-unplaced', 'data-su-placed']) {
+      assert.equal(both.split(attr).length - 1, 1, attr);
+    }
+    assert.equal(cardHtml.includes(ROW18), true);
+    assert.equal(must.includes(ROW18), true);
+  });
+});
+
+test('M08 the statement hides فرق تقريب when the difference is zero', () => {
+  const html = Ui.statementMemoHtml(box({ roundingDiff: 0, roundLineExceeded: false, unplaced: [], hasPending: false }), [], false);
+  assert.equal(html.includes('data-su-round'), false);
+});
+
+test('M10 the statement hides W16 when the model has not crossed the line', () => {
+  const html = Ui.statementMemoHtml(box({ roundingDiff: 1, roundLineExceeded: false, unplaced: [], hasPending: false }), [], false);
+  assert.equal(html.includes('data-su-w16'), false);
+});
+
+test('M11 an empty unplaced list adds no row 41 on the card', () => {
+  withLedger(onLedger, () => {
+    const model = Ui.cardModel(
+      box({ unplaced: [], unitMatches: false, excessQty: 0, roundLineExceeded: false, roundingDiff: 0, hasPending: false }),
+      box({ net: 0, approvedLabor: 0, payments: 0, supplyDeducted: 0 }),
+      agreement('laborOnly', 'u'),
+    );
+    assert.equal(model.warnings.some(line => line === UNPLACED), false);
+  });
+});
+
+test('M12 an empty unplaced list adds no row 41 on the statement', () => {
+  const html = Ui.statementMemoHtml(box({ unplaced: [], roundingDiff: 0, roundLineExceeded: false, hasPending: false }), [], true);
+  assert.equal(html.includes('data-su-unplaced'), false);
+});
+
+test('M13 two unplaced agreements show row 41 once on the statement', () => {
+  withLedger(onLedger, () => {
+    resetStore();
+    const unit = 'u';
+    function one(id) {
+      return {
+        agreement: agreement('withMaterials', unit),
+        move: supplyRow({ id: 'ret-' + id, move: 'return', agreementId: 'ag-1', purchaseId: 'none', qty: 5, unit, value: 1, txnDate: '2026-01-07' }),
+      };
+    }
+    const left = one('a');
+    const right = one('b');
+    right.agreement = Object.assign({}, right.agreement, { id: 'ag-2', description: 'other' });
+    right.move.agreementId = 'ag-2';
+    const txns = labor(10, 1, '2026-01-04');
+    store.agreements = [left.agreement, right.agreement];
+    store.entries = [purchaseRow({ unit, amount: 2, qty: 2 })];
+    store.materialMoves = [left.move, right.move];
+    store.accountTxns = txns;
+    const statement = Statement.periodStatement({
+      docs: txns, approvals: [], syncErrors: {}, outbox: [],
+      partyId: PARTY, projectId: JOB, periodKind: 'month',
+      periodStart: '2026-01-01', periodEnd: '2026-01-31', today: '2026-12-16',
+    });
+    assert.ok(statement);
+    const must = Statement.mustakhlasHtml(statement);
+    assert.equal(must.split(UNPLACED).length - 1, 1);
+  });
+});
+
+test('M15 a supply log subtitle is the quantity line and has no dinar amount', () => {
+  withLedger(onLedger, () => {
+    const row = box({
+      id: 's1', kind: 'supply', date: '2026-11-02', qty: 16000, unit: 'طابوقة',
+      purchase: { description: 'طابوق', qty: 20000, unitPrice: 150 },
+      reversed: false, pending: false,
+    });
+    const model = Ui.cardModel(
+      box({ unplaced: [], unitMatches: true, excessQty: 0, roundLineExceeded: false, roundingDiff: 0, hasPending: false, atContractor: 0 }),
+      box({ net: 0, approvedLabor: 0, payments: 0, supplyDeducted: 0 }),
+      agreement('laborOnly'),
+    );
+    const html = Ui.cardHtml(model, [row], '');
+    const small = (html.split('data-su-kind="supply"')[1] || '').match(/<small>([^<]*)<\/small>/);
+    assert.ok(small);
+    assert.equal(small[1], '2026-11-02 · من شراء طابوق 20,000 × 150');
+    assert.equal(small[1].includes('د.ع'), false);
+  });
+});
+
+test('M16 a same-day return that sorts after this one does not change the row 45 date', () => {
+  withLedger(onLedger, () => {
+    const unit = 'طابوقة';
+    const ag = { id: 'ag', partyId: 'p', projectId: 'j', method: 'unit', materials: 'withMaterials', unitName: unit };
+    const purchases = [
+      { id: 'X', entryType: 'materials', qty: 20, amount: 2000, description: 'طابوق', entryDate: '2026-01-01', unit, isReversal: false, projectId: 'j' },
+      { id: 'Z', entryType: 'materials', qty: 100, amount: 10000, description: 'رمل', entryDate: '2026-01-01', unit, isReversal: false, projectId: 'j' },
+    ];
+    const supplies = [
+      { id: 'sX', move: 'supply', agreementId: 'ag', partyId: 'p', projectId: 'j', purchaseId: 'X', qty: 10, unit, value: 1000, txnDate: '2026-01-01', createdAtServer: 1, createdAtDevice: 1, deduct: true },
+      { id: 'sX2', move: 'supply', agreementId: 'ag', partyId: 'p', projectId: 'j', purchaseId: 'X', qty: 10, unit, value: 1000, txnDate: '2026-01-04', createdAtServer: 2, createdAtDevice: 2, deduct: true },
+    ];
+    const built = MS.buildContractorReturn({
+      agreement: ag, purchases, moves: supplies, txns: [], syncErrors: {}, q: 4,
+      txnDate: '2026-01-05', id: 'r1', enteredPurchaseId: 'Z',
+    });
+    assert.equal(built.ok, true);
+    const child = built.rows[0];
+    const after = {
+      id: 'r9', move: 'return', agreementId: 'ag', partyId: 'p', projectId: 'j', purchaseId: 'X',
+      qty: 16, unit, value: 1600, txnDate: '2026-01-05', createdAtServer: null, deduct: true,
+    };
+    assert.equal(MS.compareMoves(after, child) > 0, true);
+    const packed = {
+      moves: box(supplies).concat(built.rows, [after]),
+      purchases, txns: [], syncErrors: {},
+      index: Accounts.rowIndex([], {}),
+      agreements: [ag],
+    };
+    const place = View.placementForReturn(child, /** @type {any} */ (packed), /** @type {any} */ (ag));
+    assert.ok(place);
+    assert.equal(place.supplyDate, '2026-01-04');
+  });
+});
+
+test('M18 a labour-only card has one status row and no deduction line', () => {
+  withLedger(onLedger, () => {
+    const model = Ui.cardModel(
+      box({ supplied: 16000, executed: 8000, atContractor: 8000, unitMatches: true, excessQty: 0, unplaced: [], roundingDiff: 0, roundLineExceeded: false, hasPending: false, atContractorValue: 0 }),
+      box({ approvedLabor: 600000, payments: 600000, supplyDeducted: 1200000, net: 0, payable: 0 }),
+      agreement('laborOnly'),
+    );
+    assert.equal(model.status.length, 1);
+    assert.equal(model.status[0].label, 'الرصيد المستحق');
+    assert.equal(model.status.some(line => line.label === ROW18), false);
+  });
+});
+
+test('N2 a missing DomSafe still escapes a purchase label', () => {
+  const prev = g.DomSafe;
+  delete g.DomSafe;
+  try {
+    const html = Ui.statementMemoHtml(
+      box({ roundingDiff: 0, unplaced: [], hasPending: false, roundLineExceeded: false }),
+      [box({ supplyDate: '2026-01-01', purchaseLabel: "a<b>&\"c'", purchaseDate: '2026-01-02' })],
+      false,
+    );
+    assert.equal(html.includes('<b>'), false);
+    assert.equal(html.includes('&amp;'), true);
+    assert.equal(html.includes('&lt;'), true);
+    assert.equal(html.includes('&quot;'), true);
+    assert.equal(html.includes('&#39;'), true);
+  } finally {
+    g.DomSafe = prev;
+  }
 });
 
 test('N-3 every supply text call passes a complete ctx', () => {

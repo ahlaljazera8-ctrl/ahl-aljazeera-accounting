@@ -265,11 +265,15 @@ async function runSupplyCardBrowser(opts) {
       return {
         label: text.indexOf('مواد مخصومة من المستخلص') >= 0,
         memo: text.indexOf('مواد عند المقاول بقيمتها') >= 0 && text.indexOf('مذكرة فقط: مو دين على المقاول، وما تنقص كلفة المشروع.') >= 0,
+        memoCount: root ? root.querySelectorAll('[data-su-memo]').length : 0,
         error: !!document.querySelector('#render-error'),
       };
     })()`);
-    if (!(statement && statement.label && statement.memo)) console.log('B-statement ' + JSON.stringify(statement));
-    check('B1: the statement shows the deduction line and the memo', !!(statement && statement.label && statement.memo && !statement.error));
+    if (!(statement && statement.label && statement.memo && statement.memoCount === 1)) console.log('B-statement ' + JSON.stringify(statement));
+    check(
+      'B1: the statement shows the deduction line and the memo once',
+      !!(statement && statement.label && statement.memo && statement.memoCount === 1 && !statement.error),
+    );
     await on.shot('s6b2-statement');
   } finally {
     await on.close();

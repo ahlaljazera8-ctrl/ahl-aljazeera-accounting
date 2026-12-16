@@ -29,6 +29,9 @@
   /** Raw week/month text. Null means show the stored anchor. */
   let dateDraft = /** @type {string | null} */ (null);
 
+  /** Same mark accountsHtml already draws on a reversed agreement. */
+  const REVERSED_MARK = '<small>معكوس</small>';
+
   /** @type {AccountAction[]} */
   const registry = [];
   registry.push = function (action) {
@@ -541,7 +544,7 @@
     return cards
       .map(row => {
         const reversed = model.agreements.some(item => item && (item.id === 'rev_' + row.id || item.reversesId === row.id));
-        const mark = reversed ? '<small>معكوس</small>' : '';
+        const mark = reversed ? REVERSED_MARK : '';
         return '<div class="card">' + agreementCardBody(row, { parties: model.parties, projects: model.projects, mark }) + '</div>';
       })
       .join('');
@@ -732,8 +735,12 @@
         today: today(),
       });
       if (!booked) return scope + pills + dates;
-      const card = projectBreakdown(model, partyId, st.statementCardHtml(booked), fromDay, toDay);
       const projectId = flag.scope === 'project' ? flag.projectId : '';
+      const card = projectBreakdown(
+        model, partyId,
+        st.statementCardHtml(booked, projectId ? { supplyExtras: false } : undefined),
+        fromDay, toDay,
+      );
       const must = projectId ? st.mustakhlasHtml(booked) : '';
       return scope + pills + dates + card + must;
     }
@@ -774,8 +781,12 @@
     const booked = period ? bookedStatement(partyId) : null;
     const st = statementApi();
     if (booked && st && period) {
-      const card = projectBreakdown(model, partyId, st.statementCardHtml(booked), period.periodStart, period.periodEnd);
       const projectId = flag.scope === 'project' ? flag.projectId : '';
+      const card = projectBreakdown(
+        model, partyId,
+        st.statementCardHtml(booked, projectId ? { supplyExtras: false } : undefined),
+        period.periodStart, period.periodEnd,
+      );
       const must = projectId ? st.mustakhlasHtml(booked) : '';
       const totals = projectId
         ? st.totalsCardHtml(st.contractorTotals(/** @type {readonly LedgerEntry[]} */ (get(K.entries, []) || []), txns(), syncErrors(), { projectId }))
@@ -1239,7 +1250,7 @@
       placementById,
       unit: typeof agreement.unitName === 'string' ? agreement.unitName : '',
     });
-    return ui.cardHtml(ui.cardModel(position, balance, agreement), log, '<small>معكوس</small>');
+    return ui.cardHtml(ui.cardModel(position, balance, agreement), log, REVERSED_MARK);
   }
 
   return {

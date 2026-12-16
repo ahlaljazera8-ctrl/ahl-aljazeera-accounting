@@ -1361,8 +1361,9 @@
 
   /**
    * @param {BookedStatement} statement
+   * @param {{ supplyExtras?: boolean }} [opts]
    */
-  function statementCardHtml(statement) {
+  function statementCardHtml(statement, opts) {
     const bits = ['<div class="card" data-st-card="1">'];
     for (const line of statement.lines) {
       if (isSupplyKey(line.key) && (!supplyOn() || !line.label)) continue;
@@ -1371,7 +1372,7 @@
       else if (line.key === 'closing') bits.push('<div class="kv" data-closing="1"><span>' + esc(line.label) + '</span> ' + directionWords(statement.closing) + '</div>');
       else bits.push('<div class="kv"><span>' + esc(line.label) + '</span>' + money(line.amount) + '</div>');
     }
-    if (supplyOn()) bits.push(supplyExtras(statement));
+    if (supplyOn() && !(opts && opts.supplyExtras === false)) bits.push(supplyExtras(statement));
     if (statement.pendingIds.length) bits.push('<div class="note">بانتظار الاعتماد</div>');
     if (statement.unreviewedCashIds.length || statement.overLimitIds.length) bits.push('<div class="note">' + SENTENCE.unchecked + '</div>');
     bits.push('<div class="note">' + SENTENCE.note + '</div></div>');

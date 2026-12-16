@@ -1619,7 +1619,7 @@ interface AccountStatementApi extends AccountModule {
   settleDoc(input: SettleInput): { doc: object | null; errors: string[] };
   statementApprovalDoc(input: StatementApprovalInput): { doc: object | null; errors: string[] };
   issueGate(input: IssueGateInput): Promise<IssueGateResult>;
-  statementCardHtml(statement: BookedStatement): string;
+  statementCardHtml(statement: BookedStatement, opts?: { supplyExtras?: boolean }): string;
   mustakhlasHtml(statement: BookedStatement): string;
   totalsCardHtml(totals: ContractorTotals): string;
   correctionText(row: CorrectionRow): string;

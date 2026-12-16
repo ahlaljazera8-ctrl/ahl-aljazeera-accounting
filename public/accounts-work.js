@@ -850,9 +850,6 @@
     for (const action of actions) AccountActions.push(action);
   }
 
-  /**
-   * @param {RenderApi} api
-   */
   let qtyBound = false;
 
   /**
