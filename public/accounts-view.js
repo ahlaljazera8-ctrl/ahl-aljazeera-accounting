@@ -1041,6 +1041,207 @@
     if (typeof previous.caret === 'number' && typeof next.setSelectionRange === 'function') next.setSelectionRange(previous.caret, previous.caret);
   }
 
+  /**
+   * @returns {SupplyUiApi | undefined}
+   */
+  function supplyUiAtCall() {
+    return (/** @type {Window} */ (/** @type {unknown} */ (globalThis))).SupplyUi;
+  }
+
+  /**
+   * @param {MaterialSupplyApi} ms
+   * @param {readonly object[] | null | undefined} purchases
+   * @returns {Record<string, { A0: number, N0: number }>}
+   */
+  function basisMap(ms, purchases) {
+    /** @type {Record<string, { A0: number, N0: number }>} */
+    const out = {};
+    for (const row of purchases || []) {
+      const id = row && /** @type {{ id?: unknown }} */ (row).id;
+      if (typeof id !== 'string') continue;
+      const basis = ms.purchaseBasis(row);
+      if (!basis || basis.errors.length) continue;
+      out[id] = { A0: basis.A0, N0: basis.N0 };
+    }
+    return out;
+  }
+
+  /**
+   * @param {AgreementRow} agreement
+   * @param {readonly MaterialMove[] | null | undefined} moves
+   * @returns {string}
+   */
+  function positionUnit(agreement, moves) {
+    const name = typeof agreement.unitName === 'string' ? agreement.unitName : '';
+    for (const row of moves || []) {
+      if (!row || row.agreementId !== agreement.id) continue;
+      if (row.move !== 'supply' && row.move !== 'return') continue;
+      if (typeof row.unit === 'string' && row.unit !== name) return row.unit;
+    }
+    return name;
+  }
+
+  /**
+   * @param {readonly FoldDoc[] | null | undefined} txns
+   * @param {RowIndex | null | undefined} index
+   * @param {string} agreementId
+   * @returns {number}
+   */
+  function pendingLaborQty(txns, index, agreementId) {
+    if (typeof Accounts === 'undefined' || !index) return 0;
+    let extra = 0;
+    for (const doc of txns || []) {
+      if (!doc || doc.agreementId !== agreementId || doc.purpose !== 'laborQty') continue;
+      if (!Accounts.rowLive(doc, index)) continue;
+      if (Accounts.rowCounts(doc, index)) continue;
+      if (typeof doc.qty === 'number' && Number.isSafeInteger(doc.qty) && doc.qty >= 1) extra += doc.qty;
+    }
+    return extra;
+  }
+
+  /**
+   * @param {MaterialMove} child
+   * @param {SupplyViewBag} bag
+   * @param {AgreementRow} agreement
+   * @returns {LogPlacement | null}
+   */
+  function placementForReturn(child, bag, agreement) {
+    if (!supplyOn() || !child || !agreement || typeof agreement.id !== 'string') return null;
+    if (typeof child.enteredPurchaseId !== 'string' || child.enteredPurchaseId === '') return null;
+    const ms = materialSupplyAtCall();
+    if (!ms || typeof ms.attributeReturn !== 'function' || typeof ms.compareMoves !== 'function' || typeof ms.executedQty !== 'function') return null;
+    const moves = bag && Array.isArray(bag.moves) ? bag.moves : [];
+    const groupId = typeof child.groupId === 'string' && child.groupId !== '' ? child.groupId : '';
+    /** @type {MaterialMove[]} */
+    const earlier = [];
+    for (const row of moves) {
+      if (!row || row.agreementId !== agreement.id) continue;
+      if (groupId && row.groupId === groupId) continue;
+      if (ms.compareMoves(row, child) < 0) earlier.push(row);
+    }
+    const purchases = bag && Array.isArray(bag.purchases) ? bag.purchases : [];
+    const txns = bag && Array.isArray(bag.txns) ? bag.txns : [];
+    const syncErrors = bag && bag.syncErrors ? bag.syncErrors : {};
+    const index = bag && bag.index ? bag.index : typeof Accounts !== 'undefined' ? Accounts.rowIndex(txns, syncErrors) : undefined;
+    const placed = ms.attributeReturn({
+      moves: earlier,
+      agreementId: agreement.id,
+      unit: typeof agreement.unitName === 'string' ? agreement.unitName : '',
+      E: ms.executedQty(txns, index, agreement, child.txnDate),
+      q: typeof child.groupQty === 'number' ? child.groupQty : child.qty,
+      asOf: child.txnDate,
+      enteredPurchaseId: child.enteredPurchaseId,
+      basisOf: basisMap(ms, purchases),
+      syncErrors,
+    });
+    if (!placed || placed.ok !== true) return null;
+    const match = placed.children.find(row => row && row.purchaseId === child.purchaseId);
+    if (!match || typeof match.fromSupplyDate !== 'string' || match.fromSupplyDate === '') return null;
+    const entered = purchases.find(row => row && /** @type {{ id?: string }} */ (row).id === child.enteredPurchaseId);
+    const purchaseLabel = entered && typeof /** @type {{ description?: unknown }} */ (entered).description === 'string'
+      ? /** @type {{ description: string }} */ (entered).description
+      : '';
+    const purchaseDate = entered && typeof /** @type {{ entryDate?: unknown }} */ (entered).entryDate === 'string'
+      ? /** @type {{ entryDate: string }} */ (entered).entryDate
+      : '';
+    if (purchaseLabel === '' || purchaseDate === '') return null;
+    return { supplyDate: match.fromSupplyDate, purchaseLabel, purchaseDate };
+  }
+
+  /**
+   * @param {AgreementRow} agreement
+   * @param {SupplyViewBag} bag
+   * @param {number} typedQty
+   * @returns {string}
+   */
+  function measureWarningText(agreement, bag, typedQty) {
+    if (!supplyOn() || !agreement || typeof agreement.id !== 'string') return '';
+    const ui = supplyUiAtCall();
+    const ms = materialSupplyAtCall();
+    if (!ui || !ms || typeof ui.measureWarning !== 'function' || typeof ms.supplyPosition !== 'function') return '';
+    const moves = bag && Array.isArray(bag.moves) ? bag.moves : [];
+    const unit = typeof agreement.unitName === 'string' ? agreement.unitName : '';
+    if (positionUnit(agreement, moves) !== unit || unit === '') return '';
+    const txns = bag && Array.isArray(bag.txns) ? bag.txns : [];
+    const syncErrors = bag && bag.syncErrors ? bag.syncErrors : {};
+    const index = bag && bag.index ? bag.index : typeof Accounts !== 'undefined' ? Accounts.rowIndex(txns, syncErrors) : undefined;
+    let executed = ms.executedQty(txns, index, agreement);
+    executed += pendingLaborQty(txns, index, agreement.id);
+    if (typeof typedQty === 'number' && Number.isSafeInteger(typedQty) && typedQty >= 1) executed += typedQty;
+    const position = ms.supplyPosition({
+      moves,
+      agreement,
+      unit,
+      executed,
+      basisOf: basisMap(ms, bag && bag.purchases),
+      syncErrors,
+    });
+    if (!position.unitMatches) return '';
+    return ui.measureWarning(position.excessQty, unit);
+  }
+
+  /**
+   * @param {AgreementRow} agreement
+   * @param {SupplyViewBag} bag
+   * @returns {string}
+   */
+  function supplyCardHtml(agreement, bag) {
+    if (!supplyOn() || !agreement || typeof agreement.id !== 'string') return '';
+    const ui = supplyUiAtCall();
+    const ms = materialSupplyAtCall();
+    if (!ui || !ms || typeof ui.logRows !== 'function' || typeof ui.cardModel !== 'function' || typeof ui.cardHtml !== 'function') return '';
+    if (typeof ms.supplyPosition !== 'function' || typeof ms.balancesWithSupply !== 'function' || typeof ms.purchaseLeft !== 'function') return '';
+    const moves = bag && Array.isArray(bag.moves) ? bag.moves : [];
+    const purchases = bag && Array.isArray(bag.purchases) ? bag.purchases : [];
+    const txns = bag && Array.isArray(bag.txns) ? bag.txns : [];
+    const syncErrors = bag && bag.syncErrors ? bag.syncErrors : {};
+    const agreements = bag && Array.isArray(bag.agreements) ? bag.agreements : [agreement];
+    const index = bag && bag.index ? bag.index : typeof Accounts !== 'undefined' ? Accounts.rowIndex(txns, syncErrors) : undefined;
+    const basis = basisMap(ms, purchases);
+    const position = ms.supplyPosition({
+      moves,
+      agreement,
+      unit: positionUnit(agreement, moves),
+      executed: ms.executedQty(txns, index, agreement),
+      basisOf: basis,
+      syncErrors,
+    });
+    const balance = ms.balancesWithSupply(txns, { agreements, moves, purchases }, {
+      partyId: agreement.partyId,
+      projectId: agreement.projectId,
+      syncErrors,
+    });
+    /** @type {Record<string, LogPurchaseHint>} */
+    const purchaseById = {};
+    for (const row of purchases) {
+      const id = row && /** @type {{ id?: unknown }} */ (row).id;
+      if (typeof id !== 'string') continue;
+      const left = ms.purchaseLeft({ purchase: row, purchases, moves, syncErrors });
+      purchaseById[id] = {
+        description: typeof /** @type {{ description?: unknown }} */ (row).description === 'string' ? /** @type {{ description: string }} */ (row).description : '',
+        qty: left && typeof left.N0 === 'number' ? left.N0 : null,
+        unitPrice: left && typeof left.unitPrice === 'number' ? left.unitPrice : null,
+      };
+    }
+    /** @type {Record<string, LogPlacement>} */
+    const placementById = {};
+    for (const row of moves) {
+      if (!row || row.agreementId !== agreement.id || row.move !== 'return') continue;
+      const place = placementForReturn(row, bag, agreement);
+      if (place) placementById[row.id] = place;
+    }
+    const log = ui.logRows({
+      agreementId: agreement.id,
+      moves,
+      txns,
+      syncErrors,
+      purchaseById,
+      placementById,
+      unit: typeof agreement.unitName === 'string' ? agreement.unitName : '',
+    });
+    return ui.cardHtml(ui.cardModel(position, balance, agreement), log, '<small>معكوس</small>');
+  }
+
   return {
     install,
     syncTab,
@@ -1064,5 +1265,8 @@
     canCreateParty,
     statementCaret,
     holdStatementFocus,
+    supplyCardHtml,
+    measureWarningText,
+    placementForReturn,
   };
 });

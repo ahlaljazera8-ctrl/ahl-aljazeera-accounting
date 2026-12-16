@@ -1743,6 +1743,9 @@ interface AccountsViewApi {
   contractWithMaterials: string;
   statusWord(row: FoldDoc, index: RowIndex | null): string;
   methodWord(method: unknown): string;
+  supplyCardHtml(agreement: AgreementRow, bag: SupplyViewBag): string;
+  measureWarningText(agreement: AgreementRow, bag: SupplyViewBag, typedQty: number): string;
+  placementForReturn(child: MaterialMove, bag: SupplyViewBag, agreement: AgreementRow): LogPlacement | null;
 }
 
 interface PeopleRow {
@@ -2176,10 +2179,94 @@ interface TextCtx {
   purchaseDate?: string;
 }
 
+interface LogPurchaseHint {
+  description?: string;
+  qty?: number | null;
+  unitPrice?: number | null;
+}
+
+interface LogPlacement {
+  supplyDate: string;
+  purchaseLabel: string;
+  purchaseDate: string;
+}
+
+interface LogRow {
+  id: string;
+  kind: 'supply' | 'return' | 'work' | 'pay';
+  date: string;
+  qty?: number;
+  unit?: string;
+  purchase?: LogPurchaseHint;
+  placement?: LogPlacement;
+  amount?: number;
+  reversed: boolean;
+  pending: boolean;
+}
+
+interface LogInput {
+  agreementId?: string;
+  moves?: readonly MaterialMove[];
+  txns?: readonly FoldDoc[];
+  syncErrors?: Readonly<Record<string, unknown>>;
+  purchaseById?: Readonly<Record<string, LogPurchaseHint>>;
+  placementById?: Readonly<Record<string, LogPlacement>>;
+  unit?: string;
+}
+
+interface SupplyTile {
+  label: string;
+  value: string;
+  wide?: boolean;
+}
+
+interface StatusLine {
+  label: string;
+  value: string;
+}
+
+interface CardMemo {
+  label: string;
+  amount: string;
+  note: string;
+}
+
+interface CardModel {
+  deductLabel: string;
+  deductValue: string;
+  tiles: SupplyTile[];
+  statusTitle: string;
+  status: StatusLine[];
+  memo: CardMemo | null;
+  warnings: string[];
+  notFinal: boolean;
+  roundingLine: { reference: string; diff: string } | null;
+  newMoveLabel: string;
+}
+
+interface SupplyViewBag {
+  moves?: readonly MaterialMove[];
+  purchases?: readonly object[];
+  txns?: readonly FoldDoc[];
+  syncErrors?: Readonly<Record<string, unknown>>;
+  index?: RowIndex;
+  agreements?: readonly AgreementRow[];
+}
+
 interface SupplyUiApi {
   SUPPLY_TEXT: Readonly<Record<string, string>>;
   QTY_INVALID: string;
   textOf(code: string, ctx?: TextCtx): string;
+  logRows(input: LogInput | null | undefined): LogRow[];
+  cardModel(position: SupplyPosition, balance: BalanceWithSupply, agreement: AgreementRow): CardModel;
+  cardHtml(model: CardModel, log: readonly LogRow[], reversedHtml?: string): string;
+  statementLabel(): string;
+  statementMemoHtml(
+    position: SupplyPosition | null | undefined,
+    placements: readonly LogPlacement[] | null | undefined,
+    showMemo?: boolean,
+  ): string;
+  measureWarning(excess: number, unit: string): string;
 }
 
 interface MaterialSupplyApi {

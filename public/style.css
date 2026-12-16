@@ -94,3 +94,9 @@ a.detail-link{color:var(--pri);font-weight:700}
 .pill.ok{background:#E8F6EE;color:var(--ok);border-color:#B7E0C6;cursor:default}
 .warnbox{background:var(--warnBg);color:var(--warn);border:1px solid #F3C98B;border-radius:10px;padding:8px 10px;font-size:13px;font-weight:700;overflow-wrap:anywhere}
 .kv .pill{font-size:12px;padding:2px 8px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tile{background:var(--bg);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.tile span{color:var(--sub);font-size:12px;overflow-wrap:anywhere}
+.tile b{font-size:19px;align-self:flex-start}
+.tile.wide{grid-column:1 / -1}
+.memo{border:1px dashed var(--line);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:4px}

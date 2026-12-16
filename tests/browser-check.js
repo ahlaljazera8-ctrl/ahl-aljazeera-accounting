@@ -4857,6 +4857,8 @@ let chrome;
   await runReturnsBrowser({ port: debugPort, check, base: BASE });
   const { runSupplyBrowser } = require('./supply-fields-browser.js');
   await runSupplyBrowser({ port: debugPort, check, base: BASE });
+  const { runSupplyCardBrowser } = require('./supply-card-browser.js');
+  await runSupplyCardBrowser({ port: debugPort, check, base: BASE });
   const p = results.filter(r => r[1]).length; console.log(`browser checks: ${p}/${results.length} passed`);
   ws.close(); chrome.kill(); process.exit(p === results.length ? 0 : 1);
 })().catch(e => { console.error(e); if (chrome) chrome.kill(); process.exit(2); });

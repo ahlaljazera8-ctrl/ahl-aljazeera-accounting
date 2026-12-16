@@ -42,6 +42,45 @@
   }
 
   /**
+   * Display lookups. Call time, and only through the page global.
+   * @returns {SupplyUiApi | undefined}
+   */
+  function supplyUiAtCall() {
+    return (/** @type {Window} */ (/** @type {unknown} */ (globalThis))).SupplyUi;
+  }
+
+  /**
+   * @returns {MaterialSupplyApi | undefined}
+   */
+  function materialSupplyGlobal() {
+    return (/** @type {Window} */ (/** @type {unknown} */ (globalThis))).MaterialSupply;
+  }
+
+  /**
+   * @returns {string}
+   */
+  function supplyLineLabel() {
+    const ui = supplyUiAtCall();
+    if (!ui || typeof ui.statementLabel !== 'function') return '';
+    const label = ui.statementLabel();
+    return typeof label === 'string' ? label : '';
+  }
+
+  /**
+   * @typedef {{
+   *   partyId: string,
+   *   projectId: string,
+   *   syncErrors: Readonly<Record<string, unknown>>,
+   *   periodEnd: string,
+   *   supply: SupplyInputs,
+   *   docs: readonly FoldDoc[],
+   * }} StatementSupplyHold
+   */
+
+  /** @type {WeakMap<object, StatementSupplyHold>} */
+  const statementSupply = new WeakMap();
+
+  /**
    * @returns {readonly BookedFigure[]}
    */
   function figuresNow() {
@@ -806,7 +845,7 @@
       return line;
     });
     const index = Accounts.rowIndex(input.docs, input.syncErrors);
-    return {
+    const booked = {
       periodStart: input.periodStart,
       periodEnd: input.periodEnd,
       opening,
@@ -820,6 +859,17 @@
       overLimitIds: closingFold.overLimitIds,
       orphanDrawIds: orphanDrawIds(input.docs, index, { partyId: input.partyId, projectId: input.projectId }, input.periodEnd),
     };
+    if (supplyOn() && supply) {
+      statementSupply.set(booked, {
+        partyId: input.partyId,
+        projectId: input.projectId || '',
+        syncErrors: input.syncErrors || {},
+        periodEnd: input.periodEnd,
+        supply,
+        docs: input.docs,
+      });
+    }
+    return booked;
   }
 
   /**
@@ -1243,16 +1293,85 @@
 
   /**
    * @param {BookedStatement} statement
+   * @returns {string}
+   */
+  function supplyExtras(statement) {
+    if (!supplyOn() || !statement) return '';
+    const held = statementSupply.get(statement);
+    const ui = supplyUiAtCall();
+    const ms = materialSupplyGlobal();
+    if (!held || !ui || typeof ui.statementMemoHtml !== 'function' || !ms || typeof ms.supplyPosition !== 'function') return '';
+    const view = (/** @type {Window} */ (/** @type {unknown} */ (globalThis))).AccountsView;
+    const agreements = (held.supply.agreements || []).filter(row =>
+      row && row.materials === 'withMaterials' && row.method === 'unit' && row.partyId === held.partyId &&
+      (held.projectId === '' || row.projectId === held.projectId),
+    );
+    /** @type {Record<string, { A0: number, N0: number }>} */
+    const basis = {};
+    for (const purchase of held.supply.purchases || []) {
+      if (!purchase || typeof purchase.id !== 'string') continue;
+      const one = ms.purchaseBasis(purchase);
+      if (!one || one.errors.length) continue;
+      basis[purchase.id] = { A0: one.A0, N0: one.N0 };
+    }
+    const index = typeof Accounts !== 'undefined' ? Accounts.rowIndex(held.docs, held.syncErrors) : undefined;
+    const bits = [];
+    let unplacedShown = false;
+    for (const agreement of agreements) {
+      const moves = (held.supply.moves || []).filter(row => row && row.agreementId === agreement.id && (typeof row.txnDate !== 'string' || row.txnDate <= held.periodEnd));
+      let unit = typeof agreement.unitName === 'string' ? agreement.unitName : '';
+      for (const row of moves) {
+        if (typeof row.unit === 'string' && row.unit !== unit) {
+          unit = row.unit;
+          break;
+        }
+      }
+      const position = ms.supplyPosition({
+        moves,
+        agreement,
+        unit,
+        executed: ms.executedQty(held.docs, index, agreement, held.periodEnd),
+        basisOf: basis,
+        asOf: held.periodEnd,
+        syncErrors: held.syncErrors,
+      });
+      /** @type {LogPlacement[]} */
+      const placements = [];
+      if (view && typeof view.placementForReturn === 'function') {
+        const bag = {
+          moves,
+          purchases: held.supply.purchases,
+          txns: held.docs,
+          syncErrors: held.syncErrors,
+          index,
+          agreements: held.supply.agreements,
+        };
+        for (const row of moves) {
+          if (row.move !== 'return' || typeof row.enteredPurchaseId !== 'string' || row.enteredPurchaseId === '') continue;
+          const place = view.placementForReturn(row, bag, agreement);
+          if (place) placements.push(place);
+        }
+      }
+      const showUnplaced = !unplacedShown && position.unplaced.length > 0;
+      if (showUnplaced) unplacedShown = true;
+      bits.push(ui.statementMemoHtml(showUnplaced ? position : Object.assign({}, position, { unplaced: [] }), placements, true));
+    }
+    return bits.join('');
+  }
+
+  /**
+   * @param {BookedStatement} statement
    */
   function statementCardHtml(statement) {
     const bits = ['<div class="card" data-st-card="1">'];
     for (const line of statement.lines) {
-      if (isSupplyKey(line.key)) continue;
+      if (isSupplyKey(line.key) && (!supplyOn() || !line.label)) continue;
       if (line.key === 'closing') bits.push(correctionBlock(statement));
       if (line.key === 'opening') bits.push('<div class="kv" data-opening="1"><span>' + esc(line.label) + '</span> ' + directionWords(statement.opening) + '</div>');
       else if (line.key === 'closing') bits.push('<div class="kv" data-closing="1"><span>' + esc(line.label) + '</span> ' + directionWords(statement.closing) + '</div>');
       else bits.push('<div class="kv"><span>' + esc(line.label) + '</span>' + money(line.amount) + '</div>');
     }
+    if (supplyOn()) bits.push(supplyExtras(statement));
     if (statement.pendingIds.length) bits.push('<div class="note">بانتظار الاعتماد</div>');
     if (statement.unreviewedCashIds.length || statement.overLimitIds.length) bits.push('<div class="note">' + SENTENCE.unchecked + '</div>');
     bits.push('<div class="note">' + SENTENCE.note + '</div></div>');
@@ -1266,6 +1385,8 @@
     const model = mustakhlas(statement);
     const bits = ['<div class="card" data-mustakhlas="1"><h2>' + SENTENCE.mustakhlas + '</h2>'];
     bits.push('<div class="kv"><span>عمل معتمد</span>' + money(model.work) + '</div>');
+    const supplyLabel = supplyOn() ? supplyLineLabel() : '';
+    if (supplyLabel) bits.push('<div class="kv" data-su-deduct="1"><span>' + esc(supplyLabel) + '</span>' + money(model.supplyDeducted || 0) + '</div>');
     bits.push('<div class="kv"><span>' + SENTENCE.deduct + '</span>' + money(model.deductions) + '</div>');
     if (model.advancesNet < 0) {
       bits.push('<div class="note" data-advances-net="1">' + SENTENCE.advancesNet + ' ' + Ledger.fmt(Math.abs(model.advancesNet)) + ' د.ع، ' + EFFECT_WORD[1] + '</div>');
@@ -1278,7 +1399,9 @@
       for (const row of printed) bits.push('<div class="note" data-correction="1">' + esc(correctionText(row)) + '</div>');
     }
     const word = model.net < 0 ? SENTENCE.forUs : SENTENCE.forHim;
-    bits.push('<div class="note" data-net="1">' + SENTENCE.net + ' ' + Ledger.fmt(Math.abs(model.net)) + ' د.ع ' + word + '</div></div>');
+    bits.push('<div class="note" data-net="1">' + SENTENCE.net + ' ' + Ledger.fmt(Math.abs(model.net)) + ' د.ع ' + word + '</div>');
+    if (supplyOn()) bits.push(supplyExtras(statement));
+    bits.push('</div>');
     return bits.join('');
   }
 

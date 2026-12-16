@@ -90,7 +90,9 @@ function resetStore() {
 function withLedger(exports, fn) {
   const prev = require.cache[LEDGER_ID];
   const prevG = g.Ledger;
-  require.cache[LEDGER_ID] = { id: LEDGER_ID, filename: LEDGER_ID, loaded: true, exports, children: [], paths: [] };
+  require.cache[LEDGER_ID] = /** @type {NodeModule} */ ({
+    id: LEDGER_ID, filename: LEDGER_ID, loaded: true, exports, children: [], paths: [],
+  });
   g.Ledger = exports;
   try {
     return fn();
@@ -106,7 +108,7 @@ function withLedger(exports, fn) {
  * @param {string} [unitName]
  */
 function agreement(materials, unitName) {
-  return {
+  return /** @type {any} */ ({
     id: 'ag-1',
     partyId: PARTY,
     projectId: JOB,
@@ -115,12 +117,12 @@ function agreement(materials, unitName) {
     unitName: unitName || 'طابوقة',
     description: 'wall',
     currency: 'IQD',
-  };
+  });
 }
 
 function labor(amount, qty, date) {
   const day = date || '2026-11-03';
-  return [
+  return /** @type {any[]} */ ([
     {
       id: 'm1', kind: 'body', purpose: 'laborQty', ledger: 'labor', agreementId: 'ag-1',
       partyId: PARTY, projectId: JOB, currency: 'IQD', qty, txnDate: day,
@@ -129,14 +131,14 @@ function labor(amount, qty, date) {
       id: 'appr_m1', kind: 'appr', purpose: 'approveLabor', ledger: 'labor', targetId: 'm1',
       agreementId: 'ag-1', partyId: PARTY, projectId: JOB, currency: 'IQD', amount, txnDate: day,
     },
-  ];
+  ]);
 }
 
 function pay(amount, date) {
-  return {
+  return /** @type {any} */ ({
     id: 'pay1', purpose: 'payLabor', ledger: 'labor', agreementId: 'ag-1',
-    partyId: PARTY, projectId: JOB, currency: 'IQD', amount, txnDate: date || '2026-11-04',
-  };
+    partyId: PARTY, projectId: JOB, currency: 'IQD',     amount, txnDate: date || '2026-11-04',
+  });
 }
 
 function purchaseRow(extra) {
@@ -147,6 +149,7 @@ function purchaseRow(extra) {
     qty: 20000,
     description: 'طابوق',
     entryDate: '2026-11-01',
+    unit: 'طابوقة',
     projectId: JOB,
     isReversal: false,
   }, extra);
@@ -288,7 +291,7 @@ test('U-S5 a later supply does not change the save-time row 45 line, including a
     function buy(id) {
       return {
         id, entryType: 'materials', qty: id === 'Z' ? 100 : 10, amount: id === 'Z' ? 10000 : 1000,
-        description: 'طابوق', entryDate: '2026-01-01', isReversal: false, projectId: 'j',
+        description: 'طابوق', entryDate: '2026-01-01', unit, isReversal: false, projectId: 'j',
       };
     }
     const purchases = [buy('X'), buy('Y'), buy('Z')];
@@ -305,19 +308,19 @@ test('U-S5 a later supply does not change the save-time row 45 line, including a
       id: 'sLate', move: 'supply', agreementId: 'ag', partyId: 'p', projectId: 'j', purchaseId: 'Z',
       qty: 10, unit, value: 1000, txnDate: '2026-01-20', createdAtServer: 9, createdAtDevice: 9, deduct: true,
     };
-    const moves = supplies.concat(built.rows, [later]);
-    const txns = [
-      { id: 'body', kind: 'body', purpose: 'laborQty', ledger: 'labor', agreementId: 'ag', partyId: 'p', projectId: 'j', currency: 'IQD', qty: 10, txnDate: '2026-01-10' },
+    const moves = /** @type {any[]} */ (supplies).concat(built.rows, [later]);
+    const txns = /** @type {any[]} */ ([
+      { id: 'body', kind: 'body', purpose: 'laborQty', ledger: 'labor', agreementId: 'ag', partyId: 'p', projectId: 'j', currency: 'IQD', qty: 20, txnDate: '2026-01-10' },
       { id: 'appr_body', kind: 'appr', purpose: 'approveLabor', ledger: 'labor', targetId: 'body', agreementId: 'ag', partyId: 'p', projectId: 'j', currency: 'IQD', amount: 1000, txnDate: '2026-01-10' },
-    ];
+    ]);
     const packed = {
       moves, purchases, txns, syncErrors: {},
       index: Accounts.rowIndex(txns, {}),
       agreements: [ag],
     };
-    const html = View.supplyCardHtml(ag, packed);
+    const html = View.supplyCardHtml(/** @type {any} */ (ag), /** @type {any} */ (packed));
     for (const child of built.rows) {
-      const place = View.placementForReturn(child, packed, ag);
+      const place = View.placementForReturn(child, /** @type {any} */ (packed), /** @type {any} */ (ag));
       assert.ok(place);
       assert.equal(place.supplyDate.length > 0, true);
       assert.equal(place.purchaseLabel, 'طابوق');
@@ -326,8 +329,8 @@ test('U-S5 a later supply does not change the save-time row 45 line, including a
       assert.equal(html.includes(line), true, child.id);
       assert.equal(line.includes('{'), false);
     }
-    const first = View.placementForReturn(built.rows[0], packed, ag);
-    const second = View.placementForReturn(built.rows[1], packed, ag);
+    const first = View.placementForReturn(built.rows[0], /** @type {any} */ (packed), /** @type {any} */ (ag));
+    const second = View.placementForReturn(built.rows[1], /** @type {any} */ (packed), /** @type {any} */ (ag));
     assert.equal(first.supplyDate, '2026-01-05');
     assert.equal(second.supplyDate, '2026-01-01');
     const warn = Ui.textOf('excess', { excess: 5, unit });
@@ -462,7 +465,7 @@ test('N-3 every supply text call passes a complete ctx', () => {
       id: 'ret1', move: 'return', qty: 1, value: 150, purchaseId: 'buy', enteredPurchaseId: 'other-buy',
       txnDate: '2026-11-08',
     });
-    const txns = labor(1, 9000, '2026-11-09').concat([pay(1, '2026-11-10')]);
+    const txns = labor(1, 8999, '2026-11-09').concat([pay(1, '2026-11-10')]);
     const packed = bagOf(ag, [move, back], txns, [buy, entered]);
     const html = View.supplyCardHtml(ag, packed);
     const form = View.measureWarningText(ag, packed, 0);
@@ -493,9 +496,11 @@ test('N-3 every supply text call passes a complete ctx', () => {
 });
 
 test('flag off, the card helper returns an empty string', () => {
-  const ag = agreement('withMaterials');
-  const html = card(ag, [supplyRow()], labor(600000, 8000), [purchaseRow()]);
-  assert.equal(html, '');
+  withLedger(offLedger, () => {
+    const ag = agreement('withMaterials');
+    const html = card(ag, [supplyRow()], labor(600000, 8000), [purchaseRow()]);
+    assert.equal(html, '');
+  });
 });
 
 test('the agreement screen places the card under the agreement and the warning under the quantity', () => {
@@ -512,9 +517,9 @@ test('the agreement screen places the card under the agreement and the warning u
     store.accountTxns = labor(1, 9000);
     const src = fs.readFileSync(path.join(PUBLIC, 'accounts-work.js'), 'utf8')
       .replace('  return {\n    install,\n', '  return {\n    agreementDetail,\n    install,\n');
-    const compiled = new Module(path.join(PUBLIC, 'accounts-work.js'));
+    const compiled = /** @type {any} */ (new Module(path.join(PUBLIC, 'accounts-work.js')));
     compiled.filename = path.join(PUBLIC, 'accounts-work.js');
-    compiled.paths = Module._nodeModulePaths(PUBLIC);
+    compiled.paths = /** @type {any} */ (Module)._nodeModulePaths(PUBLIC);
     compiled._compile(src, compiled.filename);
     const detail = compiled.exports.agreementDetail('ag-1');
     const cardAt = detail.indexOf('id="su-card"');
