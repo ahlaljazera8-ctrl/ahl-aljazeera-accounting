@@ -1,0 +1,47 @@
+# overviewHtml
+<div class="pills"><button type="button" class="pill on" data-acscope="all">كل المشاريع</button><button type="button" class="pill" data-acproj="p-school">مدرسة الحي</button></div><div class="card"><div class="note">كل المشاريع</div><div class="kv"><span>مجموع العمل المعتمد</span><b class="num">1,200,000 د.ع</b></div><div class="kv"><span>مجموع المدفوع للعمل</span><b class="num">450,000 د.ع</b></div><div class="kv"><span>سلف قائمة عليه</span><b class="num">100,000 د.ع</b></div><div class="kv"><span>الرصيد المستحق</span>مستحق له 650,000 د.ع</div><div class="kv"><span>الكمية</span><b class="num">80 د.ع</b></div></div>
+# cardHtml
+<div class="card"><div class="kv"><span>المقاول</span><b>حسن البناء</b></div><div class="kv"><span>المشروع</span><b>مدرسة الحي</b></div><div class="kv"><span>الوصف</span><b>هيكل</b></div><div class="kv"><span>مبلغ مقطوع</span></div><div class="kv"><span>مبلغ</span><b class="num">5,000,000 د.ع</b></div></div><div class="card"><div class="kv"><span>المقاول</span><b>حسن البناء</b></div><div class="kv"><span>المشروع</span><b>مدرسة الحي</b></div><div class="kv"><span>الوصف</span><b>طابوق</b></div><div class="kv"><span>حسب الإنجاز (الكمية × سعر الوحدة)</span></div><div class="kv"><span>سعر الوحدة</span><b class="num">15,000 د.ع</b></div><div class="kv"><span>لكل كم</span><b>1000</b></div><div class="kv"><span>اسم الوحدة</span><b>قطعة</b></div></div><div class="card"><div class="kv"><span>المقاول</span><b>حسن البناء</b></div><div class="kv"><span>المشروع</span><b>مدرسة الحي</b></div><div class="kv"><span>الوصف</span><b>عمال</b></div><div class="kv"><span>باليوم</span></div><div class="kv"><span>أجرة اليوم</span><b class="num">25,000 د.ع</b></div></div><div class="card"><div class="kv"><span>المقاول</span><b>حسن البناء</b></div><div class="kv"><span>المشروع</span><b>مدرسة الحي</b></div><div class="kv"><span>الوصف</span><b>مرحلة أولى</b></div><div class="kv"><span>مرحلة</span></div><div class="kv"><span>قيمة المرحلة</span><b class="num">800,000 د.ع</b></div></div>
+# statementCardHtml
+<div class="card" data-st-card="1"><div class="kv" data-opening="1"><span>رصيد أول المدة</span> 0 د.ع مستحق له</div><div class="kv"><span>عمل معتمد</span><b class="num">1,200,000 د.ع</b></div><div class="kv"><span>مدفوع للعمل</span><b class="num">400,000 د.ع</b></div><div class="kv"><span>المُرجَع من الدفعة نقداً</span><b class="num">0 د.ع</b></div><div class="kv"><span>السلف المصروفة له</span><b class="num">100,000 د.ع</b></div><div class="kv"><span>المُرجَع من السلف نقداً</span><b class="num">0 د.ع</b></div><div class="kv"><span>صافي السلف</span><b class="num">100,000 د.ع</b></div><div class="kv"><span>الخصومات ومرتجعات المواد</span><b class="num">0 د.ع</b></div><div class="kv"><span>تسوية سلفة</span><b class="num">0 د.ع</b></div><div class="kv" data-closing="1"><span>رصيد آخر المدة</span> 700,000 د.ع مستحق له</div><div class="kv"><span>سلف قائمة عليه</span><b class="num">100,000 د.ع</b></div><div class="note">لا يُعتمد الكشف وفيه مبلغ غير مدقّق</div><div class="note">الكشف يُعتمد قبل أن يُقفل. الأرقام تُحسب من القيود.</div></div>
+# mustakhlasHtml
+<div class="card" data-mustakhlas="1"><h2>مستخلص</h2><div class="kv"><span>عمل معتمد</span><b class="num">1,200,000 د.ع</b></div><div class="kv"><span>الخصومات ومرتجعات المواد</span><b class="num">0 د.ع</b></div><div class="kv"><span>صافي السلف</span><b class="num">100,000 د.ع</b></div><div class="note" data-net="1">الصافي 1,100,000 د.ع مستحق له</div></div>
+# agreementDetail
+<button type="button" class="mini" id="back-contractor">رجوع</button><div class="card"><div class="kv"><span>المقاول</span><b>حسن البناء</b></div><div class="kv"><span>المشروع</span><b>مدرسة الحي</b></div><div class="kv"><span>الوصف</span><b>طابوق</b></div><div class="kv"><span>حسب الإنجاز (الكمية × سعر الوحدة)</span></div><div class="kv"><span>سعر الوحدة</span><b class="num">15,000 د.ع</b></div><div class="kv"><span>لكل كم</span><b>1000</b></div><div class="kv"><span>اسم الوحدة</span><b>قطعة</b></div><div class="note">منجز</div><div class="note">بانتظار الاعتماد</div></div><div class="card"><h2>تسجيل عمل منجز</h2><label class="field">كمية منجزة<input id="cw-qty" class="full" inputmode="numeric"></label><div class="kv"><span>الوحدة</span><b>قطعة</b></div><div class="kv"><span>الكمية</span><b>80</b></div><button type="button" class="btn" id="act-labor-qty">حفظ</button></div><div class="card"><h2>اعتماد قياس العمل</h2><div class="note">بعد الحفظ تصبح الحالة: معتمد</div><button type="button" class="btn" id="act-approve-labor">حفظ</button></div><div class="card"><label class="field">سبب التصحيح<input id="cw-reason" class="full" maxlength="500"></label><button type="button" class="btn ghost" id="act-cancel-agreement">عكس</button></div><div id="cw-msg" class="msg"></div>
+# purchaseForm
+<div class="card"><div class="step">1 النوع</div><div class="pills"><button class="pill " data-type="expense">مصروف</button><button class="pill on" data-type="materials">مواد</button><button class="pill " data-type="labour">عمالة/سلفة</button><button class="pill " data-type="subcontractor">مقاول</button><button class="pill " data-type="clientPayment">دفعة عميل</button></div></div>
+      <div class="card"><div class="step">2 المبلغ</div><div class="amount"><input id="amt" inputmode="numeric" value="" placeholder="0"> <span>د.ع</span></div>
+        <div class="pills" style="justify-content:center"><button class="pill" data-add="1000">+ ألف</button><button class="pill" data-add="1000000">+ مليون</button><button class="pill bad" data-add="0">مسح</button></div></div>
+      <div class="card"><div class="step">3 المشروع</div><div class="pills"><button class="pill on" data-proj="p-school">مدرسة الحي</button></div></div>
+      <textarea id="desc" rows="2" placeholder="ملاحظة (اختياري)"></textarea>
+      <label class="field">الجهة المستلمة / المورّد (اختياري)
+          <input id="party" class="full" maxlength="100" autocomplete="off" value="">
+        </label>
+      <label class="field">من عهدة (اختياري)<select id="foreman" class="full"><option value="">—</option><option value="fm-1">أبو جاسم</option></select></label>
+      <button class="btn" id="save">حفظ</button><div id="msg" class="msg"></div>
+      <div class="note msg">لا يمكن تعديل القيد أو حذفه بعد الحفظ.</div>
+# vendorReturn
+<button type="button" class="mini" id="back">رجوع</button><div class="card">القيد غير متاح</div>
+# purchaseDetail
+<button type="button" class="mini" id="back">رجوع</button><div class="card">
+      <div class="kv"><span>النوع</span><b>مواد</b></div>
+      <div class="kv"><span>المبلغ</span><b class="num ">2,400,000 د.ع</b></div>
+      <div class="kv"><span>المشروع</span><b>مدرسة الحي</b></div>
+      <div class="kv"><span>التاريخ</span><b>2026-10-02</b></div>
+      <div class="kv"><span>الوصف</span><b>طابوق أبيض</b></div>
+      <div class="kv"><span>الجهة</span><b>O&#39;Brien</b></div>
+      <div class="kv"><span>سجّله</span><b>أمير</b></div>
+      <div class="kv"><span>الإرسال</span><b>مُرسَل</b></div>
+      </div>
+      <div class="export-actions">
+        <button type="button" class="btn ghost" id="entry-print">طباعة</button>
+        <button type="button" class="btn ghost" id="entry-pdf">حفظ PDF</button>
+        <button type="button" class="btn ghost" id="entry-file">حفظ كملف</button>
+      </div>
+# rejected
+<button type="button" class="mini" id="back">رجوع</button><div class="card"><h2>رُفض الإرسال لأن المشروع محذوف</h2></div><div class="card"><h2>مشروع راح</h2>
+        <div>مصروف · مواد · 2026-10-03</div>
+        <b class="num">1,000 د.ع</b>
+        <div>رُفض الإرسال لأن المشروع محذوف</div></div>
+      <div class="card"><div id="rejected-count">1</div><div class="kv"><span>مصروف</span><b class="num">1,000 د.ع</b></div>
+      <p>هذه المبالغ غير محسوبة بأرصدة المشاريع</p><button type="button" class="btn" id="rejected-csv">تصدير القيود المرفوضة</button></div>

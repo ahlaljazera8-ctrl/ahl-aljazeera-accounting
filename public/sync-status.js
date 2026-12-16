@@ -10,6 +10,9 @@
   const FB_VER = '13.1.0';
   const FIRESTORE_URL = 'https://www.gstatic.com/firebasejs/' + FB_VER + '/firebase-firestore.js';
   const REJECTED = 'رُفض الإرسال';
+  const MOVE_OVER = 'رُفض الإرسال: المجهز أكثر من كمية الشراء';
+  const MOVE_OUT = 'رُفض المرتجع عند المزامنة: أكثر مما عند المقاول';
+  const MOVE_PARTIAL = 'المرتجع وصل للخادم ناقص (جزء من دفعاته مفقود): راجعه قبل أي شي';
   const CONFLICT = 'القيد موجود على الخادم بمحتوى مختلف';
   const UNVERIFIED = 'القيد موجود مسبقاً وتعذر مطابقة محتواه';
   const PROJECT_DELETED = 'رُفض الإرسال لأن المشروع محذوف';
@@ -342,8 +345,19 @@
     return snap.exists() ? snap.data() : null;
   }
 
+  /**
+   * @param {string} reason
+   * @returns {string | null}
+   */
+  function moveRefusalMessage(reason) {
+    if (reason === 'over') return MOVE_OVER;
+    if (reason === 'out') return MOVE_OUT;
+    if (reason === 'partial') return MOVE_PARTIAL;
+    return null;
+  }
+
   return {
-    FB_VER, FIRESTORE_URL, REJECTED, CONFLICT, UNVERIFIED, PROJECT_DELETED,
+    FB_VER, FIRESTORE_URL, REJECTED, MOVE_OVER, MOVE_OUT, MOVE_PARTIAL, moveRefusalMessage, CONFLICT, UNVERIFIED, PROJECT_DELETED,
     sameContent, sameReversal, payloadDiffers, dependencyStatus, isTransient, isAlreadyExists, isDeadAuth, failureMessage, messageAfterProjectProbe,
     applyFlush, badgeHtml, readRemote,
   };
