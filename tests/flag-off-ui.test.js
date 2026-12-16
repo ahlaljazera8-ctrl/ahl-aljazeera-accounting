@@ -68,3 +68,11 @@ test('FO5 the contractor measure block is in the golden and the vendor-return sc
   const vendor = text.split('# vendorReturn\n')[1].split('\n# ')[0];
   assert.match(vendor, /القيد غير متاح/);
 });
+
+test('FO6 flag-off capture has no S6b-2 card node or text', () => {
+  const text = capture();
+  assert.equal(text.includes('id="su-'), false);
+  assert.equal(text.includes('سجل الحركات'), false);
+  assert.equal(text.includes('مواد عند المقاول بقيمتها'), false);
+  assert.equal(text.includes('فرق تقريب'), false);
+});
